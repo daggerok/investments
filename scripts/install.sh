@@ -28,7 +28,7 @@ Usage: ./scripts/install.sh [options] [repo ...]
 Options:
   -s, --ssh                 clone over SSH (git@github.com:$OWNER/...) instead of HTTPS (also: -ssh)
   -p N, --parallel N, -j N, --jobs N
-                            number of repos cloned in parallel (default 1)
+                            number of repos cloned in parallel (default 3)
                             Also -pN, -jN, --parallel=N, --jobs=N
   -d, --depth N             shallow clone with N commits of history (default: normal full clone),
                             e.g. --depth 1 is the fastest and smallest way to just run the app
@@ -43,7 +43,7 @@ die() { echo "install.sh: $*" >&2; exit 2; }
 is_number() { case "$1" in ''|*[!0-9]*|0) return 1 ;; *) return 0 ;; esac; }
 
 USE_SSH=0
-JOBS=1
+JOBS=3
 DEPTH=""
 SELECTED=()
 
