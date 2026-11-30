@@ -40,6 +40,7 @@ Usage: ./scripts/update-data.sh [options] [repo ...]
 
 Options:
   --no-push                 commit the new data but do not push it
+  -l, --list                only print the repos that would be updated, in the order they start, touch nothing
   -p N, --parallel N, -j N, --jobs N
                             update up to N repos at the same time (default 3), Stocks included: -p 3 starts Stocks
                             and 2 ETF brands; each output line then starts with [<repo>]; -p 1 updates one after
@@ -61,10 +62,12 @@ die() { echo "update-data.sh: $*" >&2; exit 2; }
 
 PUSH=1
 JOBS=3
+LIST_ONLY=0
 SELECTED=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-push) PUSH=0 ;;
+    -l|--list) LIST_ONLY=1 ;;
     -p|--parallel|-j|--jobs) shift; JOBS="${1:-}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "-p needs a positive number of parallel repos" ;;
     --parallel=*|--jobs=*) JOBS="${1#*=}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "-p needs a positive number of parallel repos" ;;
     -p[1-9]*|-j[1-9]*) JOBS="${1#-?}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "-p needs a positive number of parallel repos" ;;
@@ -110,6 +113,12 @@ if [ ${#SELECTED[@]} -gt 0 ]; then
   done
 else
   LIST=("${CLONED[@]}")
+fi
+
+if [ "$LIST_ONLY" = 1 ]; then
+  printf '%s\n' "${LIST[@]}"
+  echo "${#LIST[@]} repo(s) would be updated, up to $JOBS at a time."
+  exit 0
 fi
 
 RESULTS=()

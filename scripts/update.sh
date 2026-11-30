@@ -22,7 +22,10 @@ Usage: ./scripts/update.sh [options] [repo ...]
                               ./scripts/update.sh VanEck,Tema SPDR      (names are case-insensitive)
 
 Options:
-  -p, --parallel N          number of repos updated in parallel (default 1)
+  -p N, --parallel N, -j N, --jobs N
+                            number of repos updated in parallel (default 1)
+                            Also -pN, -jN, --parallel=N, --jobs=N
+  -l, --list                only print the repos that would be updated, touch nothing
   -h, --help                show this help
 
 Clone missing repos first with ./scripts/install.sh
@@ -33,11 +36,14 @@ die() { echo "update.sh: $*" >&2; exit 2; }
 is_number() { case "$1" in ''|*[!0-9]*|0) return 1 ;; *) return 0 ;; esac; }
 
 JOBS=1
+LIST_ONLY=0
 SELECTED=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    -p|--parallel) [ $# -ge 2 ] || die "$1 expects a number"; JOBS="$2"; shift ;;
-    --parallel=*) JOBS="${1#*=}" ;;
+    -p|--parallel|-j|--jobs) [ $# -ge 2 ] || die "$1 expects a number"; JOBS="$2"; shift ;;
+    --parallel=*|--jobs=*) JOBS="${1#*=}" ;;
+    -p[0-9]*|-j[0-9]*) JOBS="${1#-?}" ;;
+    -l|--list) LIST_ONLY=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) die "unknown option: $1 (see ./scripts/update.sh --help)" ;;
     *)
@@ -69,10 +75,17 @@ if [ ${#SELECTED[@]} -gt 0 ]; then
       [ "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" = "$lower" ] && match="$repo" && break
     done
     [ -n "$match" ] || die "not cloned: $want (cloned: ${CLONED[*]}); run ./scripts/install.sh $want"
+    case " ${LIST[*]-} " in *" $match "*) continue ;; esac # listed twice is updated once
     LIST+=("$match")
   done
 else
   LIST=("${CLONED[@]}")
+fi
+
+if [ "$LIST_ONLY" = 1 ]; then
+  printf '%s\n' "${LIST[@]}"
+  echo "${#LIST[@]} repo(s) would be updated with $JOBS parallel job(s)."
+  exit 0
 fi
 
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
@@ -120,12 +133,24 @@ update_one() {
 }
 export -f run_repo update_one
 
+# 1h02m03s, 4m05s or 7s
+dur() { local t=$1; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t / 3600)) $((t % 3600 / 60)) $((t % 60));
+  elif [ "$t" -ge 60 ]; then printf '%dm%02ds' $((t / 60)) $((t % 60)); else printf '%ds' "$t"; fi; }
+now() { date '+%Y-%m-%d %H:%M:%S'; }
+RUN_START=$(now); RUN_SECONDS=$SECONDS
 echo "Updating ${#LIST[@]} repo(s) with $JOBS parallel job(s) ..."
-printf '%s\n' "${LIST[@]}" | xargs -P "$JOBS" -I{} bash -c 'update_one {}'
+printf '%s\0' "${LIST[@]}" | xargs -0 -n1 -P "$JOBS" bash -c 'update_one "$1" || true' _
+xargs_rc=${PIPESTATUS[1]}
 
 failed=$(grep -L '^0$' "$OUT"/*.code 2>/dev/null | wc -l | tr -d ' ')
 ok=$(grep -l '^0$' "$OUT"/*.code 2>/dev/null | wc -l | tr -d ' ')
 echo "Done: $ok updated, $failed failed."
-[ "$failed" -eq 0 ] || exit 1
+echo "Started $RUN_START, finished $(now), took $(dur $((SECONDS - RUN_SECONDS)))"
+[ "$xargs_rc" -eq 0 ] || { echo "update.sh: xargs exited with $xargs_rc, some repos may not have been processed" >&2; failed=$((failed + 1)); }
+[ $((ok + failed)) -ge ${#LIST[@]} ] || { echo "update.sh: ${#LIST[@]} repo(s) requested but $((ok + failed)) reported" >&2; failed=$((failed + 1)); }
+if [ "$failed" -gt 0 ]; then
+  echo "Failed:"; for f in "$OUT"/*.code; do grep -q '^0$' "$f" || { b="$(basename "$f" .code)"; grep -h '^FAILED: ' "$OUT/$b.log" | head -1; }; done
+  exit 1
+fi
 }
 exit $?

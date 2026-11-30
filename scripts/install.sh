@@ -27,7 +27,9 @@ Usage: ./scripts/install.sh [options] [repo ...]
 
 Options:
   -s, --ssh                 clone over SSH (git@github.com:$OWNER/...) instead of HTTPS (also: -ssh)
-  -p, --parallel N          number of parallel clones (default 1)
+  -p N, --parallel N, -j N, --jobs N
+                            number of repos cloned in parallel (default 1)
+                            Also -pN, -jN, --parallel=N, --jobs=N
   -d, --depth N             shallow clone with N commits of history (default: normal full clone),
                             e.g. --depth 1 is the fastest and smallest way to just run the app
   -h, --help                show this help
@@ -48,8 +50,9 @@ SELECTED=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -s|--ssh|-ssh) USE_SSH=1 ;;
-    -p|--parallel) [ $# -ge 2 ] || die "$1 expects a number"; JOBS="$2"; shift ;;
-    --parallel=*) JOBS="${1#*=}" ;;
+    -p|--parallel|-j|--jobs) [ $# -ge 2 ] || die "$1 expects a number"; JOBS="$2"; shift ;;
+    --parallel=*|--jobs=*) JOBS="${1#*=}" ;;
+    -p[0-9]*|-j[0-9]*) JOBS="${1#-?}" ;;
     -d|--depth) [ $# -ge 2 ] || die "$1 expects a number"; DEPTH="$2"; shift ;;
     --depth=*) DEPTH="${1#*=}" ;;
     -h|--help) usage; exit 0 ;;
@@ -103,7 +106,7 @@ DEPTH_FLAG=""; [ -n "$DEPTH" ] && DEPTH_FLAG="--depth=$DEPTH"
 clone_one() {
   repo="$1"
   if [ -d "$repo/.git" ]; then echo "skip    $repo (already cloned)"; return 0; fi
-  if [ -e "$repo" ]; then echo "FAILED  $repo (a non-git path with this name exists)"; return 1; fi
+  if [ -e "$repo" ] || [ -L "$repo" ]; then echo "FAILED  $repo (a non-git path with this name exists)"; return 1; fi
   # shellcheck disable=SC2086
   if err="$(git clone -q $DEPTH_FLAG "$PREFIX$repo.git" "$repo" 2>&1)"; then echo "cloned  $repo"; else rm -rf "$repo"; echo "FAILED  $repo ($PREFIX$repo.git): $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"; return 1; fi
 }
@@ -112,11 +115,14 @@ export PREFIX DEPTH_FLAG
 
 LOG="$(mktemp)"; trap 'rm -f "$LOG"' EXIT
 echo "Cloning ${#LIST[@]} repo(s) into $(pwd) with $JOBS parallel job(s)${DEPTH:+, depth $DEPTH} ..."
-printf '%s\n' "${LIST[@]}" | xargs -P "$JOBS" -I{} bash -c 'clone_one {}' | tee "$LOG"
+printf '%s\0' "${LIST[@]}" | xargs -0 -n1 -P "$JOBS" bash -c 'clone_one "$1" || true' _ | tee "$LOG"
+xargs_rc=${PIPESTATUS[1]}
 
 cloned=$(grep -c '^cloned ' "$LOG"); skipped=$(grep -c '^skip ' "$LOG"); failed=$(grep -c '^FAILED ' "$LOG")
 echo
 echo "Done: $cloned cloned, $skipped skipped, $failed failed."
+[ "$xargs_rc" -eq 0 ] || { echo "install.sh: xargs exited with $xargs_rc, some repos may not have been processed" >&2; exit 1; }
+[ $((cloned + skipped + failed)) -eq ${#LIST[@]} ] || { echo "install.sh: ${#LIST[@]} repo(s) requested but $((cloned + skipped + failed)) reported" >&2; exit 1; }
 if [ "$failed" -gt 0 ]; then echo "Re-run ./scripts/install.sh to retry the failed ones (needs network access to github.com)." >&2; exit 1; fi
 echo "Next: bun run serve   (open http://localhost:1234)   |   ./scripts/update.sh pulls fresh data later"
 }
