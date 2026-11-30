@@ -23,7 +23,8 @@ Usage: ./scripts/update.sh [options] [repo ...]
 
 Options:
   -p N, --parallel N, -j N, --jobs N
-                            number of repos updated in parallel (default 1)
+                            number of repos updated in parallel (default 3); -p 1 updates one
+                            after another with live git output
                             Also -pN, -jN, --parallel=N, --jobs=N
   -l, --list                only print the repos that would be updated, touch nothing
   -h, --help                show this help
@@ -35,7 +36,7 @@ USAGE
 die() { echo "update.sh: $*" >&2; exit 2; }
 is_number() { case "$1" in ''|*[!0-9]*|0) return 1 ;; *) return 0 ;; esac; }
 
-JOBS=1
+JOBS=3
 LIST_ONLY=0
 SELECTED=()
 while [ $# -gt 0 ]; do
