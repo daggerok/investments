@@ -10,6 +10,10 @@ cd "$(dirname "$0")/.." || exit 1
 {
 
 APPS=(ETFs Stocks)
+case "${1:-}" in
+  -h|--help) echo "Usage: ./scripts/build-apps.sh [app ...]   build the apps of the shell for the local server (default: ${APPS[*]})"; exit 0 ;;
+  -*) echo "build-apps.sh: unknown option: $1 (see ./scripts/build-apps.sh --help)" >&2; exit 2 ;;
+esac
 [ $# -gt 0 ] && APPS=("$@")
 
 FAILED=0
