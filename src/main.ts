@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import { frameUrl, parseRoute } from './route';
 
 /**
  * @file Investments shell
@@ -118,7 +119,7 @@ function isAppId(value: string | null): value is AppId {
 
 let activeId: AppId | null = null;
 
-function activate(id: AppId): void {
+function activate(id: AppId, sub = ''): void {
   const app = APPS.find(candidate => candidate.id === id) || APPS[0];
   activeId = app.id;
   lsSet(TAB_KEY, app.id);
@@ -127,7 +128,10 @@ function activate(id: AppId): void {
     // first open: the app reads its theme key while it boots, so it starts in the shell theme
     lsSet(app.themeKey, shellDark() ? 'dark' : 'light');
     frame.addEventListener('load', () => { if (activeId === app.id) syncAppTheme(app); });
-    frame.setAttribute('src', appUrl(app));
+    frame.setAttribute('src', frameUrl(appUrl(app), sub));
+  } else if (sub) {
+    // an open app gets the new address as a hash change of its own page (Stocks listens to hashchange)
+    frame.setAttribute('src', frameUrl(appUrl(app), sub));
   }
   for (const other of APPS) {
     const selected = other.id === app.id;
@@ -141,7 +145,7 @@ function activate(id: AppId): void {
 }
 
 function fromHash(): AppId | null {
-  const id = location.hash.replace(/^#/, '').toLowerCase();
+  const id = parseRoute(location.hash).id;
   return isAppId(id) ? id : null;
 }
 
@@ -161,8 +165,9 @@ el.tabs.addEventListener('keydown', (event: any) => {
 
 window.addEventListener('hashchange', () => {
   const id = fromHash();
-  if (id && id !== activeId) activate(id);
+  const sub = parseRoute(location.hash).sub;
+  if (id && (id !== activeId || sub)) activate(id, sub);
 });
 
 const saved = lsGet(TAB_KEY);
-activate(fromHash() || (isAppId(saved) ? saved : 'etfs'));
+activate(fromHash() || (isAppId(saved) ? saved : 'etfs'), parseRoute(location.hash).sub);

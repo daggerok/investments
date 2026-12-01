@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { resolveRequest } from './serve';
+import { frameUrl, parseRoute } from '../src/route';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const html = read('../src/index.html');
@@ -88,5 +89,15 @@ describe('serve.ts resolveRequest', () => {
 
   test('paths outside the folder are refused', () => {
     for (const path of ['/../etc/passwd', '/%2e%2e/etc/passwd', '/ETFs/../../x', '/a%5c..%5cb', '/%E0%A4%A']) expect(resolveRequest(root, path)).toBeNull();
+  });
+});
+
+describe('route', () => {
+  test('the tab and the address handed to the app', () => {
+    expect(parseRoute('#stocks/ticker=AAPL')).toEqual({ id: 'stocks', sub: 'ticker=AAPL' });
+    expect(parseRoute('#ETFS')).toEqual({ id: 'etfs', sub: '' });
+    expect(parseRoute('')).toEqual({ id: '', sub: '' });
+    expect(frameUrl('https://daggerok.github.io/Stocks/', 'ticker=BRK.B')).toBe('https://daggerok.github.io/Stocks/#ticker=BRK.B');
+    expect(frameUrl('./Stocks/', '')).toBe('./Stocks/');
   });
 });
