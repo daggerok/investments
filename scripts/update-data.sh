@@ -4,7 +4,10 @@
 # with each repo's own updater, then commit and push it the way its update-data.yml workflow does:
 #   pull main fast-forward -> bun install --frozen-lockfile -> ./scripts/update-data.ts
 #   -> git add api/<feed> -> commit "chore(data): update <Brand> ETF data" -> push (rebase and retry when main moved)
-# The feed folder and the commit message are read from the repo's .github/workflows/update-data.yml.
+# The feed folder and the commit message are read from the repo's .github/workflows/update-data.yml. A workflow that commits
+# with the shared block (`bun ./scripts/data-commit.ts api/<feed>`, plan data-update-schedule 7) is followed the same way:
+# the block itself does the no-op check, the commit "chore(data): update data", the squash of 10+ data commits and the push.
+# A main that was squashed on origin (only chore(data): commits differ, clean tree) is followed with a reset to origin/main.
 # A repo that is not on main or has uncommitted changes outside its feed folder is skipped and reported, never touched.
 # Uncommitted changes inside the feed folder only are the leftover of an interrupted run (the updater writes, the
 # commit never came): they are discarded before the pull, since the updater regenerates them anyway.
@@ -147,7 +150,7 @@ update_local_only() {
     fail "uncommitted changes: skipped (commit or stash them first)"; git status --short --untracked-files=no; return 1
   fi
   echo "Pulling main (fast-forward only)..."
-  git pull --ff-only origin main || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
+  git pull --ff-only origin main || follow_data_squash || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
   echo "Installing packages..."
   bun install --frozen-lockfile || { fail "bun install --frozen-lockfile failed"; return 1; }
   # like the workflow: start from the published feed when it is newer than the local one (a workflow run on GitHub)
@@ -169,11 +172,26 @@ update_local_only() {
   UPDATE_STATE="$feed updated and published, nothing committed"
 }
 
+# origin rewrote main with a data squash (data-commit.ts): the commits only the local main has are all chore(data): ones
+# (their data is in origin/main, the squash keeps the tree), so the clone follows origin; anything else stops as before
+follow_data_squash() {
+  local only
+  git fetch -q origin main || return 1
+  only="$(git log --format=%s origin/main..main)"
+  [ -n "$only" ] && ! printf '%s\n' "$only" | grep -qv '^chore(data):' || return 1
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || return 1
+  echo "origin/main was squashed (only chore(data): commits differ): following it with git reset --hard origin/main"
+  git reset -q --hard origin/main
+}
+
 update_repo() {
-  local repo="$1" workflow feed message branch attempt code
+  local repo="$1" workflow feed message branch attempt code shared out
   workflow="$repo/.github/workflows/update-data.yml"
   feed="$(sed -nE 's/^[[:space:]]*git add (api\/[A-Za-z0-9._-]+).*/\1/p' "$workflow" | head -1)"
   message="$(sed -nE 's/^[[:space:]]*git commit -m "([^"]+)".*/\1/p' "$workflow" | head -1)"
+  # the shared data commit block: the feed is its first argument, the message is its own
+  shared="$(sed -nE 's/^[[:space:]]*bun \.\/scripts\/data-commit\.ts (api\/[A-Za-z0-9._-]+).*/\1/p' "$workflow" | head -1)"
+  [ -z "$shared" ] || { feed="$shared"; message="chore(data): update data"; }
   if [ -z "$feed" ] && publishes_itself "$repo"; then
     update_local_only "$repo" "$workflow"; return $?
   fi
@@ -192,7 +210,7 @@ update_repo() {
   fi
 
   echo "Pulling main (fast-forward only)..."
-  git pull --ff-only origin main || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
+  git pull --ff-only origin main || follow_data_squash || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
   echo "Installing packages..."
   bun install --frozen-lockfile || { fail "bun install --frozen-lockfile failed"; return 1; }
 
@@ -201,6 +219,22 @@ update_repo() {
   code=$?
   # like the workflow: a run that failed for some funds still keeps every fund complete, so its data is committed
   [ $code -eq 0 ] || echo "update-data.ts exited with $code: committing what it wrote, like the workflow"
+
+  if [ -n "$shared" ]; then
+    # no-op check, commit, squash and push (or commit only with --no-push) by the repo's own scripts/data-commit.ts
+    out="$(bun ./scripts/data-commit.ts "$feed" $( [ "$PUSH" -eq 1 ] || echo --no-push ) 2>&1)"
+    local dc=$?
+    printf '%s\n' "$out"
+    [ $dc -eq 0 ] || { fail "scripts/data-commit.ts failed: the data stays uncommitted or local"; return 1; }
+    if printf '%s\n' "$out" | grep -q '^no data change$'; then
+      UPDATE_STATE="unchanged$( [ $code -eq 0 ] || echo ", update-data.ts exited $code")"
+      return $code
+    fi
+    UPDATE_STATE="committed $(git rev-parse --short HEAD)$(printf '%s\n' "$out" | grep -q '^squash: [0-9]* data commits' && echo ' with a squash')"
+    [ $code -eq 0 ] || UPDATE_STATE="$UPDATE_STATE (update-data.ts exited $code, some funds failed: see the section above)"
+    if [ "$PUSH" -eq 1 ]; then UPDATE_STATE="$UPDATE_STATE, pushed"; else UPDATE_STATE="$UPDATE_STATE, not pushed (--no-push)"; fi
+    return $code
+  fi
 
   git add "$feed" || { fail "git add $feed failed"; return 1; }
   if git diff --cached --quiet -- "$feed"; then
