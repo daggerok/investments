@@ -2,6 +2,7 @@
 # Update the repos cloned in the investments folder (the parent of scripts/): ETFs hub, Stocks and the ETF brands.
 # Fetch with prune and tags, switch to main (or master) whatever branch the repo is on (the current feature branch is left;
 # commit or stash first, a dirty tree that conflicts makes the checkout fail), and pull it fast-forward only.
+# A branch that origin rewrote with a data squash is followed by a reset when nothing local can be lost (follow_squashed).
 # Output streams live with one job; with several jobs each repo's block is printed as soon as it finishes.
 
 set -uo pipefail
@@ -92,6 +93,31 @@ fi
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 export OUT JOBS
 
+# origin/<branch> was rewritten (the data squash of scripts/data-commit.ts pushes main with --force-with-lease, plan
+# data-update-schedule 7.1), so the fast-forward pull failed. Follow it with a reset only when nothing local can be lost:
+# the clone is on <branch>, its tree is clean, and every commit only it has was on origin before (HEAD is contained in an
+# earlier tip of origin/<branch>, read from the remote-tracking reflog) or is a chore(data): commit. Else warn, leave it
+follow_squashed() {
+  local branch="$1" only old safe=""
+  [ "$(git branch --show-current)" = "$branch" ] || { echo "Warning: not on $branch: left as it is"; return 1; }
+  git fetch -q origin "$branch" || return 1
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "Warning: $branch diverged from origin/$branch and has uncommitted changes: left as it is"; return 1
+  fi
+  for old in $(git rev-list -g -n 50 "refs/remotes/origin/$branch" 2>/dev/null); do
+    if git merge-base --is-ancestor HEAD "$old"; then safe="every local commit was on origin/$branch before"; break; fi
+  done
+  if [ -z "$safe" ]; then
+    only="$(git log --format=%s "origin/$branch..$branch")"
+    if [ -n "$only" ] && ! printf '%s\n' "$only" | grep -qv '^chore(data):'; then safe="only chore(data): commits differ"; fi
+  fi
+  if [ -z "$safe" ]; then
+    echo "Warning: $branch has commits origin/$branch never had: left as it is (rebase them onto origin/$branch by hand)"; return 1
+  fi
+  echo "origin/$branch was rewritten by a data squash ($safe): following it with git reset --hard origin/$branch"
+  git reset -q --hard "origin/$branch"
+}
+
 run_repo() {
   repo="$1"
   echo "========================================"
@@ -110,7 +136,7 @@ run_repo() {
     echo "Checking out $target..."
     git checkout "$target" || exit 1
     echo "Pulling $target (fast-forward only)..."
-    git pull --ff-only origin "$target" || exit 1
+    git pull --ff-only origin "$target" || follow_squashed "$target" || exit 1
   )
   code=$?
   if [ $code -eq 0 ]; then echo "OK: $repo"; else echo "FAILED: $repo (exit $code)"; fi
@@ -132,7 +158,7 @@ update_one() {
   echo "$code" > "$OUT/$repo.code"
   return $code
 }
-export -f run_repo update_one
+export -f follow_squashed run_repo update_one
 
 # 1h02m03s, 4m05s or 7s
 dur() { local t=$1; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t / 3600)) $((t % 3600 / 60)) $((t % 60));

@@ -7,7 +7,8 @@
 # The feed folder and the commit message are read from the repo's .github/workflows/update-data.yml. A workflow that commits
 # with the shared block (`bun ./scripts/data-commit.ts api/<feed>`, plan data-update-schedule 7) is followed the same way:
 # the block itself does the no-op check, the commit "chore(data): update data", the squash of 10+ data commits and the push.
-# A main that was squashed on origin (only chore(data): commits differ, clean tree) is followed with a reset to origin/main.
+# A main that was squashed on origin is followed with a reset to origin/main when the tree is clean and every local-only
+# commit was on origin before or is a chore(data): one (follow_squashed); anything else is reported and left as it is.
 # A repo that is not on main or has uncommitted changes outside its feed folder is skipped and reported, never touched.
 # Uncommitted changes inside the feed folder only are the leftover of an interrupted run (the updater writes, the
 # commit never came): they are discarded before the pull, since the updater regenerates them anyway.
@@ -150,7 +151,7 @@ update_local_only() {
     fail "uncommitted changes: skipped (commit or stash them first)"; git status --short --untracked-files=no; return 1
   fi
   echo "Pulling main (fast-forward only)..."
-  git pull --ff-only origin main || follow_data_squash || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
+  git pull --ff-only origin main || follow_squashed main || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
   echo "Installing packages..."
   bun install --frozen-lockfile || { fail "bun install --frozen-lockfile failed"; return 1; }
   # like the workflow: start from the published feed when it is newer than the local one (a workflow run on GitHub)
@@ -172,16 +173,29 @@ update_local_only() {
   UPDATE_STATE="$feed updated and published, nothing committed"
 }
 
-# origin rewrote main with a data squash (data-commit.ts): the commits only the local main has are all chore(data): ones
-# (their data is in origin/main, the squash keeps the tree), so the clone follows origin; anything else stops as before
-follow_data_squash() {
-  local only
-  git fetch -q origin main || return 1
-  only="$(git log --format=%s origin/main..main)"
-  [ -n "$only" ] && ! printf '%s\n' "$only" | grep -qv '^chore(data):' || return 1
-  [ -z "$(git status --porcelain --untracked-files=no)" ] || return 1
-  echo "origin/main was squashed (only chore(data): commits differ): following it with git reset --hard origin/main"
-  git reset -q --hard origin/main
+# origin/<branch> was rewritten (the data squash of scripts/data-commit.ts pushes main with --force-with-lease, plan
+# data-update-schedule 7.1), so the fast-forward pull failed. Follow it with a reset only when nothing local can be lost:
+# the clone is on <branch>, its tree is clean, and every commit only it has was on origin before (HEAD is contained in an
+# earlier tip of origin/<branch>, read from the remote-tracking reflog) or is a chore(data): commit. Else warn, leave it
+follow_squashed() {
+  local branch="$1" only old safe=""
+  [ "$(git branch --show-current)" = "$branch" ] || { echo "Warning: not on $branch: left as it is"; return 1; }
+  git fetch -q origin "$branch" || return 1
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "Warning: $branch diverged from origin/$branch and has uncommitted changes: left as it is"; return 1
+  fi
+  for old in $(git rev-list -g -n 50 "refs/remotes/origin/$branch" 2>/dev/null); do
+    if git merge-base --is-ancestor HEAD "$old"; then safe="every local commit was on origin/$branch before"; break; fi
+  done
+  if [ -z "$safe" ]; then
+    only="$(git log --format=%s "origin/$branch..$branch")"
+    if [ -n "$only" ] && ! printf '%s\n' "$only" | grep -qv '^chore(data):'; then safe="only chore(data): commits differ"; fi
+  fi
+  if [ -z "$safe" ]; then
+    echo "Warning: $branch has commits origin/$branch never had: left as it is (rebase them onto origin/$branch by hand)"; return 1
+  fi
+  echo "origin/$branch was rewritten by a data squash ($safe): following it with git reset --hard origin/$branch"
+  git reset -q --hard "origin/$branch"
 }
 
 update_repo() {
@@ -210,7 +224,7 @@ update_repo() {
   fi
 
   echo "Pulling main (fast-forward only)..."
-  git pull --ff-only origin main || follow_data_squash || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
+  git pull --ff-only origin main || follow_squashed main || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
   echo "Installing packages..."
   bun install --frozen-lockfile || { fail "bun install --frozen-lockfile failed"; return 1; }
 
