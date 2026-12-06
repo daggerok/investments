@@ -1,5 +1,6 @@
 /// <reference types="bun" />
 import { frameUrl, parseRoute } from './route';
+import { firstThemeMode, isDarkTheme, isThemeMode } from './theme';
 
 /**
  * @file Investments shell
@@ -14,8 +15,8 @@ import { frameUrl, parseRoute } from './route';
  *  - ?api=local forces the local folders; the ?api parameter is passed on to the apps
  *
  * Opened apps stay loaded in hidden frames, so switching tabs keeps their state.
- * One theme for all: toggling it inside an app switches the shell and, when
- * shown, every other app (same origin only; cross-origin frames keep their own).
+ * One theme mode for all (light, dark, system): a click on the theme button inside an app reaches the shell
+ * through the storage event, and the shell hands the mode to the other apps' keys (same origin only; cross-origin frames keep their own).
  */
 
 type AppId = 'etfs' | 'stocks';
@@ -71,43 +72,40 @@ if (API_PARAM) {
 }
 
 // ---------------------------------------------------------------------------
-// Theme: the shell follows the last toggle of any app and hands it to the others
+// Theme: one mode for all. A click on the button inside an app saves the mode under that app's key; the storage event
+// reaches the shell, which keeps the mode and writes it under the other apps' keys; a loaded app hears the storage event
+// of its own key and follows (theme block of the apps). Nobody writes in answer to an event of its own value: no loop
 // ---------------------------------------------------------------------------
 
-function shellDark(): boolean {
-  return document.documentElement.classList.contains('dark');
+function systemQuery(): MediaQueryList | null {
+  try { return window.matchMedia('(prefers-color-scheme: dark)'); } catch { return null; }
+}
+const darkQuery = systemQuery();
+let shellMode = firstThemeMode([lsGet(THEME_KEY), ...APPS.map(app => lsGet(app.themeKey))]);
+
+function applyShellTheme(): void {
+  const dark = isDarkTheme(shellMode, darkQuery ? darkQuery.matches : false);
+  const root = document.documentElement;
+  root.classList.toggle('dark', dark);
+  root.dataset.themeMode = shellMode;
+  root.style.backgroundColor = dark ? '#0f172a' : '#f8fafc';
+  root.style.colorScheme = dark ? 'dark' : 'light';
 }
 
-function applyShellTheme(dark: boolean): void {
-  document.documentElement.classList.toggle('dark', dark);
-  document.documentElement.style.backgroundColor = dark ? '#020617' : '#f8fafc';
-  lsSet(THEME_KEY, dark ? 'dark' : 'light');
+function setShellMode(mode: string): void {
+  shellMode = mode;
+  if (lsGet(THEME_KEY) !== mode) lsSet(THEME_KEY, mode);
+  for (const app of APPS) if (lsGet(app.themeKey) !== mode) lsSet(app.themeKey, mode);
+  applyShellTheme();
 }
 
-/** The frame's document when it is same-origin and loaded, otherwise null. */
-function frameDocument(app: App): Document | null {
-  try {
-    const doc = el.frames[app.id].contentDocument;
-    return doc && doc.readyState !== 'loading' && doc.getElementById('theme-toggle') ? doc : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Brings a loaded app to the shell theme with the app's own toggle, so its state stays consistent. */
-function syncAppTheme(app: App): void {
-  const doc = frameDocument(app);
-  if (!doc) return;
-  if (doc.documentElement.classList.contains('dark') !== shellDark()) doc.getElementById('theme-toggle')?.click();
-}
-
-// an app toggled its theme: the storage event reaches every other same-origin document, the shell included
 window.addEventListener('storage', event => {
   const app = APPS.find(candidate => candidate.themeKey === event.key);
-  if (!app || (event.newValue !== 'dark' && event.newValue !== 'light')) return;
-  const dark = event.newValue === 'dark';
-  if (dark !== shellDark()) applyShellTheme(dark);
+  if (!app || !isThemeMode(event.newValue) || event.newValue === shellMode) return;
+  setShellMode(String(event.newValue));
 });
+if (darkQuery) darkQuery.addEventListener('change', applyShellTheme);
+setShellMode(shellMode);
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -124,22 +122,15 @@ function activate(id: AppId, sub = ''): void {
   activeId = app.id;
   lsSet(TAB_KEY, app.id);
   const frame = el.frames[app.id];
-  if (!frame.getAttribute('src')) {
-    // first open: the app reads its theme key while it boots, so it starts in the shell theme
-    lsSet(app.themeKey, shellDark() ? 'dark' : 'light');
-    frame.addEventListener('load', () => { if (activeId === app.id) syncAppTheme(app); });
-    frame.setAttribute('src', frameUrl(appUrl(app), sub));
-  } else if (sub) {
-    // an open app gets the new address as a hash change of its own page (Stocks listens to hashchange)
-    frame.setAttribute('src', frameUrl(appUrl(app), sub));
-  }
+  // first open, or an open app gets the new address as a hash change of its own page (Stocks listens to hashchange);
+  // the theme needs nothing here: setShellMode already wrote the mode under every app's key
+  if (!frame.getAttribute('src') || sub) frame.setAttribute('src', frameUrl(appUrl(app), sub));
   for (const other of APPS) {
     const selected = other.id === app.id;
     el.frames[other.id].hidden = !selected;
     el.buttons[other.id].setAttribute('aria-selected', String(selected));
     el.buttons[other.id].tabIndex = selected ? 0 : -1;
   }
-  syncAppTheme(app);
   el.openApp.href = new URL(appUrl(app), location.href).href;
   document.title = `${el.buttons[app.id].textContent} - Investments`;
 }
