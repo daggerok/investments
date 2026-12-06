@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { resolveRequest } from './serve';
 import { frameUrl, parseRoute } from '../src/route';
+import { firstThemeMode, isDarkTheme, isThemeMode } from '../src/theme';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const html = read('../src/index.html');
@@ -23,7 +24,7 @@ describe('shell page', () => {
     for (const [id, key] of [['etfs', 'etf-hub-theme'], ['stocks', 'stocks-theme']]) {
       expect(html).toContain(`data-app="${id}"`);
       expect(main).toContain(`themeKey: '${key}'`);
-      expect(html).toContain(`localStorage.getItem('${key}')`);
+      expect(html).toContain(`'${key}'`);
     }
   });
 });
@@ -99,5 +100,25 @@ describe('route', () => {
     expect(parseRoute('')).toEqual({ id: '', sub: '' });
     expect(frameUrl('https://daggerok.github.io/Stocks/', 'ticker=BRK.B')).toBe('https://daggerok.github.io/Stocks/#ticker=BRK.B');
     expect(frameUrl('./Stocks/', '')).toBe('./Stocks/');
+  });
+});
+
+describe('theme', () => {
+  test('the first valid mode of the shell key and the app keys, else system', () => {
+    expect(firstThemeMode([null, 'junk', 'dark'])).toBe('dark');
+    expect(firstThemeMode([null, null, null])).toBe('system');
+    expect(firstThemeMode(['system', 'dark'])).toBe('system');
+    expect(['light', 'dark', 'system', 'auto', 'true', null].map(isThemeMode)).toEqual([true, true, true, false, false, false]);
+  });
+
+  test('the look in use: a fixed mode wins, system follows the OS', () => {
+    expect([isDarkTheme('light', true), isDarkTheme('dark', false), isDarkTheme('system', true), isDarkTheme('system', false)]).toEqual([false, true, true, false]);
+  });
+
+  test('the shell no longer clicks inside an app frame, and the boot script knows the three keys and modes', () => {
+    expect(main).not.toContain('.click()');
+    expect(main).not.toContain('contentDocument');
+    expect(html).toContain("keys = ['investments-theme', 'etf-hub-theme', 'stocks-theme']");
+    expect(html).toContain("v === 'light' || v === 'dark' || v === 'system'");
   });
 });
