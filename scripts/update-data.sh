@@ -125,6 +125,25 @@ if [ "$LIST_ONLY" = 1 ]; then
   exit 0
 fi
 
+# the SEC contact (2026-12-09), never in a repo file: every updater takes SEC_UA from the environment, else the one line of
+# ~/.config/daggerok/sec-ua. The first run in a terminal asks for it once and saves it there (mode 600); the value is never printed.
+# Without both, Stocks stops and the ETF brands skip their SEC EDGAR fallback. ./scripts/sec-ua.sh copies the file into the
+# repository secret SEC_UA of every repo (investments only)
+SEC_UA_FILE="$HOME/.config/daggerok/sec-ua"
+if [ -z "${SEC_UA:-}" ] && [ ! -s "$SEC_UA_FILE" ] && [ -t 0 ]; then
+  printf 'SEC EDGAR asks automated tools for a contact (SEC_UA). Your name and email, saved once in %s: ' "$SEC_UA_FILE"
+  SEC_UA_LINE=''
+  IFS= read -r SEC_UA_LINE || true
+  SEC_UA_LINE="$(printf '%s' "$SEC_UA_LINE" | tr -d '\r\000' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  if [ -n "$SEC_UA_LINE" ]; then
+    mkdir -p "$(dirname "$SEC_UA_FILE")" && (umask 077 && printf '%s\n' "$SEC_UA_LINE" > "$SEC_UA_FILE") && chmod 600 "$SEC_UA_FILE" \
+      && echo "saved in $SEC_UA_FILE (mode 600)"
+    export SEC_UA="$SEC_UA_LINE"
+  fi
+  unset SEC_UA_LINE
+fi
+[ -n "${SEC_UA:-}" ] || [ -s "$SEC_UA_FILE" ] || echo "SEC_UA is not set and $SEC_UA_FILE is missing: Stocks will fail and the ETF brands skip their SEC EDGAR fallback; run this script once in a terminal (it asks) or write '<your name> <your email>' into that file"
+
 RESULTS=()
 FAILED=0
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
