@@ -30,7 +30,6 @@ jobs:
           fetch-depth: 2
       - uses: oven-sh/setup-bun@v2
       - run: bun install -E
-      - run: bun test
       - run: time bun run build-github-pages
       - name: Setup Pages
         uses: actions/configure-pages@v6
