@@ -295,12 +295,21 @@ dur() { local t=$1; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t / 360
   elif [ "$t" -ge 60 ]; then printf '%dm%02ds' $((t / 60)) $((t % 60)); else printf '%ds' "$t"; fi; }
 now() { date '+%Y-%m-%d %H:%M:%S'; }
 RUN_START=$(now); RUN_SECONDS=$SECONDS
+# -p N is the total of a bigger run: the workspace scripts/update-data.sh keeps the number of slots its own repos (gex,
+# fundamentals) use right now in the file UPDATE_DATA_RESERVED_FILE; the hub takes N minus that, and all N once they are done
+slot_limit() {
+  local r=0 l
+  if [ -n "${UPDATE_DATA_RESERVED_FILE:-}" ] && [ -r "$UPDATE_DATA_RESERVED_FILE" ]; then r="$(cat "$UPDATE_DATA_RESERVED_FILE" 2>/dev/null)"; fi
+  [[ "$r" =~ ^[0-9]+$ ]] || r=0
+  l=$((JOBS - r)); [ "$l" -ge 1 ] || l=1
+  echo "$l"
+}
 # one repo, or -p 1: the plain sections, one after another
 if [ "$JOBS" -gt 1 ] && [ ${#LIST[@]} -gt 1 ]; then # -p 1 falls through to the plain loop below: Stocks, then the brands one by one
   # parallel: each repo in its own background job with prefixed output; the results are read from $OUT afterwards
   echo "Updating the data of ${#LIST[@]} repo(s), up to $JOBS at a time, started $RUN_START ..."
   for repo in "${LIST[@]}"; do
-    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
+    while [ "$(jobs -rp | wc -l)" -ge "$(slot_limit)" ]; do wait -n 2>/dev/null || true; done
     (
       UPDATE_STATE=""
       started=$SECONDS; start_at=$(date '+%H:%M:%S')
