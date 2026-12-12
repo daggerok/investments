@@ -8,6 +8,7 @@
  *   /ETFs/**                   -> ETFs/dist/**               (`bun run build-apps`)
  *   /Stocks/api/**             -> Stocks/api/**              (always the current feed, no copy into dist needed)
  *   /Stocks/**                 -> Stocks/dist/**
+ *   /<data repo>/api/**        -> <data repo>/api/**         (a clone listed in package.json dataDeps.reads, pattern data-repo)
  *
  * An app that is not cloned or not built is redirected to its GitHub Pages site; a missing brand or Stocks feed
  * is a 404, which the apps already answer by falling back to GitHub Pages.
@@ -15,7 +16,7 @@
  * Usage: bun scripts/serve.ts [--watch]     PORT=1234 by default
  *   --watch rebuilds the shell, ETFs and Stocks with `parcel watch` on every change (reload the page to see it)
  */
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const APP_REPOS = ['ETFs', 'Stocks'];
@@ -31,6 +32,14 @@ function isDir(path: string): boolean {
   try { return statSync(path).isDirectory(); } catch { return false; }
 }
 
+/** The data repos the workspace reads: package.json "dataDeps".reads (pattern data-repo); none without a package.json. */
+export function dataRepos(root: string): string[] {
+  try {
+    const reads = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))?.dataDeps?.reads;
+    return Array.isArray(reads) ? reads.filter((name): name is string => typeof name === 'string') : [];
+  } catch { return []; }
+}
+
 /** Maps a request path to a file of the workspace root, a redirect, or null (404). */
 export function resolveRequest(root: string, pathname: string, search = ''): Resolved {
   let path: string;
@@ -40,6 +49,13 @@ export function resolveRequest(root: string, pathname: string, search = ''): Res
   if (parts.some(part => part === '.' || part === '..')) return null;
 
   const [first, second, third] = parts;
+  if (first !== undefined && dataRepos(root).includes(first)) {
+    // a data repo clone serves only its api/ folder: /<repo>/api/<rest>
+    if (second !== 'api' || parts.length < 3) return null;
+    const apiDir = join(root, first, 'api');
+    const target = join(apiDir, ...parts.slice(2));
+    return resolve(target).startsWith(resolve(apiDir)) && isFile(target) ? { file: target } : null;
+  }
   let base = join(root, 'dist');
   let rest = parts;
   if (first !== undefined && APP_REPOS.includes(first)) {

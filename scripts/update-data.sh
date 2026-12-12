@@ -119,6 +119,11 @@ else
   LIST=("${CLONED[@]}")
 fi
 
+# a data repo (pattern data-repo, it has scripts/item.ts) is computed from the feeds of the others: it runs after all of them, alone
+EARLY=(); LATE=()
+for repo in "${LIST[@]}"; do if [ -f "$repo/scripts/item.ts" ]; then LATE+=("$repo"); else EARLY+=("$repo"); fi; done
+LIST=(${EARLY[@]+"${EARLY[@]}"} ${LATE[@]+"${LATE[@]}"}); PLAIN=("${LIST[@]}")
+
 if [ "$LIST_ONLY" = 1 ]; then
   printf '%s\n' "${LIST[@]}"
   echo "${#LIST[@]} repo(s) would be updated, up to $JOBS at a time."
@@ -223,7 +228,7 @@ update_repo() {
   feed="$(sed -nE 's/^[[:space:]]*git add (api\/[A-Za-z0-9._-]+).*/\1/p' "$workflow" | head -1)"
   message="$(sed -nE 's/^[[:space:]]*git commit -m "([^"]+)".*/\1/p' "$workflow" | head -1)"
   # the shared data commit block: the feed is its first argument, the message is its own
-  shared="$(sed -nE 's/^[[:space:]]*bun \.\/scripts\/data-commit\.ts (api\/[A-Za-z0-9._-]+).*/\1/p' "$workflow" | head -1)"
+  shared="$(sed -nE 's/^[[:space:]]*bun \.\/scripts\/data-commit\.ts (api(\/[A-Za-z0-9._-]+)?)([[:space:]].*)?$/\1/p' "$workflow" | head -1)"
   [ -z "$shared" ] || { feed="$shared"; message="chore(data): update data"; }
   if [ -z "$feed" ] && publishes_itself "$repo"; then
     update_local_only "$repo" "$workflow"; return $?
@@ -305,10 +310,10 @@ slot_limit() {
   echo "$l"
 }
 # one repo, or -p 1: the plain sections, one after another
-if [ "$JOBS" -gt 1 ] && [ ${#LIST[@]} -gt 1 ]; then # -p 1 falls through to the plain loop below: Stocks, then the brands one by one
+if [ "$JOBS" -gt 1 ] && [ ${#EARLY[@]} -gt 1 ]; then # -p 1 falls through to the plain loop below: Stocks, then the brands one by one
   # parallel: each repo in its own background job with prefixed output; the results are read from $OUT afterwards
   echo "Updating the data of ${#LIST[@]} repo(s), up to $JOBS at a time, started $RUN_START ..."
-  for repo in "${LIST[@]}"; do
+  for repo in "${EARLY[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge "$(slot_limit)" ]; do wait -n 2>/dev/null || true; done
     (
       UPDATE_STATE=""
@@ -320,16 +325,16 @@ if [ "$JOBS" -gt 1 ] && [ ${#LIST[@]} -gt 1 ]; then # -p 1 falls through to the 
     ) 2>&1 | tee "$LOGS/$repo.log" | awk -v p="[$repo] " '{ print p $0; fflush() }' &
   done
   wait
-  for repo in "${LIST[@]}"; do
+  for repo in "${EARLY[@]}"; do
     IFS='|' read -r code state < "$OUT/$repo" 2>/dev/null || { code=1; state=""; }
     IFS='|' read -r start_at end_at took < "$OUT/$repo.time" 2>/dev/null || { start_at="?"; end_at="?"; took="?"; }
     if [ "$code" -eq 0 ]; then RESULTS+=("OK      $repo: ${state:-done} ($start_at -> $end_at, $took)")
     else RESULTS+=("FAILED  $repo: ${state:-not committed} (exit $code, $start_at -> $end_at, $took), log: $LOGS/$repo.log"); FAILED=$((FAILED + 1)); fi
   done
-  LIST_DONE=1
+  PLAIN=(${LATE[@]+"${LATE[@]}"}); PARALLEL_DONE=1
 fi
-[ "${LIST_DONE:-0}" -eq 1 ] || echo "Updating the data of ${#LIST[@]} repo(s), one after another, started $RUN_START ..."
-[ "${LIST_DONE:-0}" -eq 1 ] || for repo in "${LIST[@]}"; do
+[ "${PARALLEL_DONE:-0}" -eq 1 ] || echo "Updating the data of ${#LIST[@]} repo(s), one after another, started $RUN_START ..."
+for repo in ${PLAIN[@]+"${PLAIN[@]}"}; do
   echo "========================================"
   echo "$repo"
   echo "========================================"

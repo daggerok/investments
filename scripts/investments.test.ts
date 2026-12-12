@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { resolveRequest } from './serve';
+import { spawnSync } from 'node:child_process';
+import { dataRepos, resolveRequest } from './serve';
 import { frameUrl, parseRoute } from '../src/route';
 import { firstThemeMode, isDarkTheme, isThemeMode } from '../src/theme';
 
@@ -37,6 +38,12 @@ describe('scripts', () => {
     expect(installed.length).toBe(31);
     expect(new Set(installed.map((repo) => repo.toLowerCase())).size).toBe(31);
   });
+
+  test('data repos: install.sh, update.sh and clean.sh against local bare repos', () => {
+    const run = spawnSync('bash', [join(__dirname, 'data-repos.test.sh')], { encoding: 'utf8' });
+    expect(run.stdout + run.stderr).toContain('29 checks, 0 failed');
+    expect(run.status).toBe(0);
+  }, 300000);
 });
 
 describe('serve.ts resolveRequest', () => {
@@ -53,7 +60,9 @@ describe('serve.ts resolveRequest', () => {
       'ETFs/dist/index.html', 'ETFs/dist/ETFs.js',
       'AAM/api/aam/index.json', 'AAM/README.md',
       'Stocks/dist/index.html', 'Stocks/api/stocks/index.json',
+      'compounders-scores/api/index.json', 'compounders-scores/README.md',
     ]) file(path);
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dataDeps: { reads: ['compounders-scores'] } }));
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -80,6 +89,17 @@ describe('serve.ts resolveRequest', () => {
     expect(resolveRequest(root, '/ETFs/Tema/api/tema/index.json')).toBeNull();
     expect(resolveRequest(root, '/ETFs/AAM/README.md')).toBeNull();
     expect(resolveRequest(root, '/Stocks/api/stocks/missing.json')).toBeNull();
+  });
+
+  test('a data repo clone serves only its api/ folder', () => {
+    expect(dataRepos(root)).toEqual(['compounders-scores']);
+    expect(resolveRequest(root, '/compounders-scores/api/index.json')).toEqual(at('compounders-scores/api/index.json'));
+    expect(resolveRequest(root, '/compounders-scores/api/nope.json')).toBeNull();
+    expect(resolveRequest(root, '/compounders-scores/')).toBeNull();
+    expect(resolveRequest(root, '/compounders-scores/README.md')).toBeNull();
+    expect(resolveRequest(root, '/compounders-scores/api/../package.json')).toBeNull();
+    const bare = mkdtempSync(join(tmpdir(), 'investments-serve-bare-'));
+    try { expect(dataRepos(bare)).toEqual([]); } finally { rmSync(bare, { recursive: true, force: true }); }
   });
 
   test('an app that is not built is sent to its GitHub Pages site', () => {
