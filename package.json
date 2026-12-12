@@ -24,12 +24,14 @@
   ],
   "author": "Maksim Kostromin / GitHub: daggerok",
   "license": "MIT",
+  "dataDeps": { "reads": ["compounders-scores"] },
   "dependencies": {},
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
     "@types/bun": "1.4.5",
     "@types/node": "26.6.11",
     "parcel": "2.16.4",
+    "scores-core": "github:daggerok/scores-core#7bbb35767f1606c4bfd0ab01af08e3d8bcab52b6",
     "tailwindcss": "4.3.5"
   },
   "postcss": {

@@ -17,6 +17,14 @@ cd "$(dirname "$0")/.." || exit 1
 {
 
 REPOS=(ETFs Stocks AAM aberdeen Amplify ARK Capital-Group Fidelity First-Trust Franklin Global-X Goldman-Sachs Invesco iShares JPMorgan Neos Northern-Trust Pacer Parametric ProShares Schwab SP-Funds SPDR Sprott Tema Themes VanEck Vanguard VictoryShares WisdomTree Xtrackers)
+# the data repos investments reads (package.json "dataDeps".reads, pattern data-repo) are clones here too: known names
+# that REPOS never lists. Without bun or the installed resolver only REPOS is known (the workspace clean.sh still
+# checks such a clone as a nested repo before it removes investments)
+KNOWN=("${REPOS[@]}")
+DATA_DEPS="${DATA_DEPS:-node_modules/scores-core/data-deps.ts}"
+if command -v bun >/dev/null 2>&1 && [ -f "$DATA_DEPS" ]; then
+  for name in $(bun "$DATA_DEPS" reads . 2>/dev/null); do KNOWN+=("$name"); done
+fi
 # untracked or ignored paths with one of these components are junk and never a reason to keep a repo
 JUNK='(^|/)(\.idea|\.DS_Store|node_modules|dist|\.parcel-cache|\.cache|\.venv|__pycache__|target|project/project|\.bloop|\.bsp|\.metals|\.expo|\.pytest_cache|\.ruff_cache|\.mypy_cache|\.temp[^/]*|\.selfcheck|\.uitest|\.check|\.work)(/|$)'
 
@@ -69,7 +77,7 @@ command -v git >/dev/null 2>&1 || die "git is required"
 
 # cloned = a real directory (not a symlink) with its own .git
 CLONED=()
-for repo in "${REPOS[@]}"; do
+for repo in "${KNOWN[@]}"; do
   [ -d "$repo/.git" ] && [ ! -L "$repo" ] && CLONED+=("$repo")
 done
 
@@ -78,10 +86,10 @@ if [ ${#SELECTED[@]} -gt 0 ]; then
   for want in "${SELECTED[@]}"; do
     lower="$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')"
     match=""
-    for repo in "${REPOS[@]}"; do
+    for repo in "${KNOWN[@]}"; do
       [ "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" = "$lower" ] && match="$repo" && break
     done
-    [ -n "$match" ] || die "unknown repo: $want (known: ${REPOS[*]})"
+    [ -n "$match" ] || die "unknown repo: $want (known: ${KNOWN[*]})"
     case " ${LIST[*]-} " in *" $match "*) continue ;; esac # a repo listed twice is removed once
     LIST+=("$match")
   done

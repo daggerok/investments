@@ -20,6 +20,7 @@ usage() {
 Usage: ./scripts/install.sh [options] [repo ...]
 
   (no arguments)            clone all ${#REPOS[@]} repos
+                            and the data repos that package.json lists in dataDeps.reads (pattern data-repo)
   repo ...                  clone only these repos, separated by spaces and/or commas:
                               ./scripts/install.sh VanEck Tema
                               ./scripts/install.sh VanEck,Tema
@@ -33,6 +34,8 @@ Options:
   -d, --depth N             shallow clone with N commits of history (default: normal full clone),
                             e.g. --depth 1 is the fastest and smallest way to just run the app
   -h, --help                show this help
+
+Environment: INSTALL_PREFIX=<prefix> clones <prefix><repo>.git instead of GitHub (a mirror, or local bare repos in a test)
 
 Update the clones later with ./scripts/update.sh
 Repos: ${REPOS[*]}
@@ -100,7 +103,7 @@ fi
 echo "bun $(bun --version) found; installing the investments packages (bun i -E) ..."
 bun i -E || fail "bun i -E failed"
 
-if [ "$USE_SSH" = 1 ]; then PREFIX="git@github.com:$OWNER/"; else PREFIX="https://github.com/$OWNER/"; fi
+if [ -n "${INSTALL_PREFIX:-}" ]; then PREFIX="$INSTALL_PREFIX"; elif [ "$USE_SSH" = 1 ]; then PREFIX="git@github.com:$OWNER/"; else PREFIX="https://github.com/$OWNER/"; fi
 DEPTH_FLAG=""; [ -n "$DEPTH" ] && DEPTH_FLAG="--depth=$DEPTH"
 
 clone_one() {
@@ -124,6 +127,20 @@ echo "Done: $cloned cloned, $skipped skipped, $failed failed."
 [ "$xargs_rc" -eq 0 ] || { echo "install.sh: xargs exited with $xargs_rc, some repos may not have been processed" >&2; exit 1; }
 [ $((cloned + skipped + failed)) -eq ${#LIST[@]} ] || { echo "install.sh: ${#LIST[@]} repo(s) requested but $((cloned + skipped + failed)) reported" >&2; exit 1; }
 if [ "$failed" -gt 0 ]; then echo "Re-run ./scripts/install.sh to retry the failed ones (needs network access to github.com)." >&2; exit 1; fi
+# the data repos investments reads (package.json "dataDeps".reads, pattern data-repo) are cloned here too, each in a
+# folder named as the repo. They are never listed in REPOS: the map is their only list, read by the resolver that
+# bun i -E installed (scores-core, pinned in devDependencies). Only when no repo names were given
+if [ ${#SELECTED[@]} -eq 0 ]; then
+  DATA_DEPS="${DATA_DEPS:-node_modules/scores-core/data-deps.ts}"
+  if [ ! -f "$DATA_DEPS" ]; then
+    echo "note    the data repos were not cloned: $DATA_DEPS is missing (package.json must pin scores-core)"
+  else
+    names="$(bun "$DATA_DEPS" reads . 2>/dev/null)" || { echo "install.sh: dataDeps of package.json cannot be read, see: bun $DATA_DEPS reads ." >&2; exit 1; }
+    data_failed=0
+    for name in $names; do clone_one "$name" || data_failed=1; done
+    [ "$data_failed" -eq 0 ] || { echo "Re-run ./scripts/install.sh to retry the failed data repos." >&2; exit 1; }
+  fi
+fi
 echo "Next: bun run serve   (open http://localhost:1234)   |   ./scripts/update.sh pulls fresh data later"
 }
 exit $?

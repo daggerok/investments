@@ -9,6 +9,7 @@
         "@types/bun": "1.4.5",
         "@types/node": "26.6.11",
         "parcel": "2.16.4",
+        "scores-core": "github:daggerok/scores-core#7bbb35767f1606c4bfd0ab01af08e3d8bcab52b6",
         "tailwindcss": "4.3.5",
       },
     },
@@ -387,6 +388,8 @@
     "regenerator-runtime": ["regenerator-runtime@0.14.1", "", {}, "sha512-dYnhHh0nJoMfnkZs6GmmhFknAGRrLznOu5nc9ML+EJxGvrx6H7teuevqVqCuPcPK//3eDrrjQhehXVx9cnkGdw=="],
 
     "safe-buffer": ["safe-buffer@5.2.1", "", {}, "sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ=="],
+
+    "scores-core": ["scores-core@github:daggerok/scores-core#7bbb357", {}, "daggerok-scores-core-7bbb357", "sha512-/71z38WzS9lg13qYrPK4lDLxIFc/k8ToH7XMb3qRdIXVOy76mwDqeDCoPJWu6xQiNJcqJQmjH3zpID0aoHIovQ=="],
 
     "semver": ["semver@7.7.2", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-RF0Fw+rO5AMf9MAyaRXI4AV0Ulj5lMHqVxxdSgiVbixSCXoEmmX/jk0CuJw4+3SqroYO9VoUh+HcuJivvtJemA=="],
 
