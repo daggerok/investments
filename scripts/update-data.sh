@@ -298,6 +298,17 @@ update_repo() {
 # 1h02m03s, 4m05s or 7s
 dur() { local t=$1; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t / 3600)) $((t % 3600 / 60)) $((t % 60));
   elif [ "$t" -ge 60 ]; then printf '%dm%02ds' $((t / 60)) $((t % 60)); else printf '%ds' "$t"; fi; }
+# the repo column in front of every line of a repo (owner 2026-12-14): `[<repo>] ` padded to the longest name of the repos that
+# run next to each other (Stocks and the brands, Northern-Trust; a data repo runs alone after them), at least 14 = the
+# OUTPUT_REPO_WIDTH the updaters use when they print the column themselves (etf-std output block, Stocks): a line that already
+# starts with the repo's own column is re-padded, never prefixed twice, so a repo run alone and the hub run show the same columns
+NAME_W=14
+for repo in "${CLONED[@]}"; do [ -f "$repo/scripts/item.ts" ] || [ ${#repo} -le $NAME_W ] || NAME_W=${#repo}; done
+repo_column() {
+  awk -v r="$1" -v w="$NAME_W" 'BEGIN { col = sprintf("[%-" w "s] ", r); bare = sprintf("[%-" w "s]", r); pre = "[" r }
+    { line = $0; if (index(line, pre) == 1) { rest = substr(line, length(pre) + 1); if (match(rest, /^ *\]( |$)/)) line = substr(rest, RLENGTH + 1) }
+      print (line == "" ? bare : col line); fflush() }'
+}
 now() { date '+%Y-%m-%d %H:%M:%S'; }
 RUN_START=$(now); RUN_SECONDS=$SECONDS
 # -p N is the total of a bigger run: the workspace scripts/update-data.sh keeps the number of slots its own repos (gex,
@@ -322,7 +333,7 @@ if [ "$JOBS" -gt 1 ] && [ ${#EARLY[@]} -gt 1 ]; then # -p 1 falls through to the
       ( update_repo "$repo"; echo "$?|$UPDATE_STATE" > "$OUT/$repo" )
       echo "$start_at|$(date '+%H:%M:%S')|$(dur $((SECONDS - started)))" > "$OUT/$repo.time"
       echo "Finished $(now), took $(dur $((SECONDS - started)))"
-    ) 2>&1 | tee "$LOGS/$repo.log" | awk -v p="[$repo] " '{ print p $0; fflush() }' &
+    ) 2>&1 | tee "$LOGS/$repo.log" | repo_column "$repo" &
   done
   wait
   for repo in "${EARLY[@]}"; do
@@ -344,7 +355,7 @@ for repo in ${PLAIN[@]+"${PLAIN[@]}"}; do
     echo "Started $(now)"
     ( update_repo "$repo"; echo "$?|$UPDATE_STATE" > "$OUT/$repo" )
     echo "Finished $(now), took $(dur $((SECONDS - started)))"
-  } 2>&1 | tee "$LOGS/$repo.log"
+  } 2>&1 | tee "$LOGS/$repo.log" | repo_column "$repo"
   IFS='|' read -r code state < "$OUT/$repo" 2>/dev/null || { code=1; state=""; }
   took=$(dur $((SECONDS - started))); end_at=$(date '+%H:%M:%S')
   if [ "$code" -eq 0 ]; then RESULTS+=("OK      $repo: ${state:-done} ($start_at -> $end_at, $took)")
