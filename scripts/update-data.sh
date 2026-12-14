@@ -152,6 +152,18 @@ fi
 RESULTS=()
 FAILED=0
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
+# Ctrl+C (owner 2026-12-14: "our scripts cannot handle ctrl + c"): bash without job control starts background jobs with
+# SIGINT ignored, so Ctrl+C ended only this script and its lanes, repos and loops ran on as orphans writing into the removed
+# $OUT. On Ctrl+C or TERM stop the whole tree of this run (TERM is not ignored), then the EXIT trap cleans up
+descendants() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; descendants "$c"; done; }
+stop_tree() {
+  trap '' INT TERM
+  local pids; pids="$(descendants $$)"
+  [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
+  echo; echo "stopped: Ctrl+C or TERM; every job of this run was stopped, a repo cut in the middle is cleaned up by the next run" >&2
+  exit 130
+}
+trap stop_tree INT TERM
 # the output of every run, readable after it: logs/update-data/<date>_<time>/<repo>.log and summary.log (gitignored)
 LOGS="logs/update-data/$(date '+%Y-%m-%d_%H%M%S')"
 mkdir -p "$LOGS" || die "cannot create $LOGS"
