@@ -48,7 +48,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 **Scripts**
 - `install.sh` clones the ETFs hub, Stocks and the 29 brands, and installs bun when missing
 - `update.sh` fast-forwards `main` of every cloned repo
-- `update-data.sh` refreshes the data of Stocks and the brands, commits and pushes it, with a log per run
+- `update-data.sh` refreshes the data of Stocks and the brands, commits and pushes it, with a log per run; every line starts with the repo column and the progress lines keep aligned columns (repo, `[ n/N ]`, ticker, status, details)
 - `clean.sh` removes cloned repos, never one with unsaved work
 - `sec-ua.sh` copies the SEC contact into the secret of every repo that needs it
 - `build-apps.sh` builds the apps for the local server
@@ -85,7 +85,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 **Скрипты**
 - `install.sh` клонирует хаб ETFs, Stocks и 29 брендов и ставит bun, если его нет
 - `update.sh` подтягивает `main` каждого клонированного репозитория
-- `update-data.sh` обновляет данные Stocks и брендов, коммитит и пушит их, с логом на каждый запуск
+- `update-data.sh` обновляет данные Stocks и брендов, коммитит и пушит их, с логом на каждый запуск; каждая строка начинается с колонки репо, строки прогресса идут ровными колонками (репо, `[ n/N ]`, тикер, статус, подробности)
 - `clean.sh` удаляет клонированные репозитории, но не тот, где есть несохраненная работа
 - `sec-ua.sh` копирует контакт для SEC в секрет каждого нужного репозитория
 - `build-apps.sh` собирает приложения для локального сервера
