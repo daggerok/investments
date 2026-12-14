@@ -9,6 +9,7 @@
 !/.claude/
 !/scripts/
 !/src/
+!/docs/
 
 # local noise
 logs/
