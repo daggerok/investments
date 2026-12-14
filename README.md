@@ -2,6 +2,19 @@
 
 ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.io/investments/>. Each tab is the real, unchanged app of its own repository shown in a frame, so it keeps all of its functionality, URL parameters and saved state. On GitHub Pages the tabs show the apps' own Pages sites
 
+<!-- toc -->
+<a id="toc"></a>
+
+**Оглавление**
+
+- [How to use](#how-to-use)
+- [Features](#features)
+- [Возможности](#vozmozhnosti)
+- [Quick start](#quick-start)
+- [License](#license)
+<!-- /toc -->
+
+<a id="how-to-use"></a>
 ## How to use
 
 - Pick a tab: ETFs or Stocks. Opened tabs stay loaded, so switching loses nothing
@@ -9,6 +22,9 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 - The theme button inside an app cycles Light, Dark and Auto (Auto follows the system setting); the other app and this page follow it
 - `Open in a new tab` opens the shown app on its own
 
+[к оглавлению](#toc)
+
+<a id="features"></a>
 ## Features
 
 **Shell**
@@ -29,7 +45,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 - Cross-brand Watchlist with aggregated holdings
 - Per-fund Overview, Holdings, History and Distributions
 
-**Scripts** - details in [docs/scripts.md](docs/scripts.md)
+**Scripts**
 - `install.sh` clones the ETFs hub, Stocks and the 29 brands, and installs bun when missing
 - `update.sh` fast-forwards `main` of every cloned repo
 - `update-data.sh` refreshes the data of Stocks and the brands, commits and pushes it, with a log per run
@@ -38,11 +54,14 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 - `build-apps.sh` builds the apps for the local server
 - Every script runs from any folder, takes `-p N` for parallel work and `--help`
 
-**Local server** - details in [docs/data-and-server.md](docs/data-and-server.md)
+**Local server**
 - `bun run serve` builds and serves the shell and both apps with the cloned data on <http://localhost:1234>
 - `bun run dev` rebuilds on every change with `parcel watch`
 - The data is never copied: every app reads the repo it belongs to
 
+[к оглавлению](#toc)
+
+<a id="vozmozhnosti"></a>
 ## Возможности
 
 **Оболочка**
@@ -63,7 +82,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 - Общий Watchlist с суммарными позициями
 - Обзор, позиции, история и выплаты по каждому фонду
 
-**Скрипты** - подробности в [docs/scripts.md](docs/scripts.md)
+**Скрипты**
 - `install.sh` клонирует хаб ETFs, Stocks и 29 брендов и ставит bun, если его нет
 - `update.sh` подтягивает `main` каждого клонированного репозитория
 - `update-data.sh` обновляет данные Stocks и брендов, коммитит и пушит их, с логом на каждый запуск
@@ -72,11 +91,14 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 - `build-apps.sh` собирает приложения для локального сервера
 - Каждый скрипт работает из любой папки, принимает `-p N` для параллельной работы и `--help`
 
-**Локальный сервер** - подробности в [docs/data-and-server.md](docs/data-and-server.md)
+**Локальный сервер**
 - `bun run serve` собирает и запускает оболочку и оба приложения с клонированными данными на <http://localhost:1234>
 - `bun run dev` пересобирает при каждом изменении через `parcel watch`
 - Данные не копируются: каждое приложение читает репозиторий, которому они принадлежат
 
+[к оглавлению](#toc)
+
+<a id="quick-start"></a>
 ## Quick start
 
 ```bash
@@ -89,13 +111,17 @@ bun run build-github-pages
 
 The shell is built by Parcel: `src/index.html`, `src/index.css` (Tailwind CSS v4) and `src/main.ts`. Each app is verified in its own repository
 
-## More docs
+- Data lives only in its own repo and is never copied (update once with `./scripts/update-data.sh iShares` or the repo's workflow); `install.sh` also clones the data repos from `package.json` `dataDeps.reads`
+- The local server maps each app and its `api/` to the cloned folders; what is not cloned falls back to GitHub Pages
+- `PORT=4000 bun run serve` changes the port; `?api=remote` makes both apps read GitHub Pages, `?api=local` keeps them strictly local
 
-- [Scripts](docs/scripts.md)
-- [Data and local server](docs/data-and-server.md)
+[к оглавлению](#toc)
 
+<a id="license"></a>
 ## License
 
 [MIT](./LICENSE)
 
 Independent, unofficial tool, not affiliated with any ETF issuer or listed company. It combines the public feeds of the daggerok repositories, built from issuers' public pages, SEC EDGAR filings and Yahoo Finance. Nothing here is investment advice
+
+[к оглавлению](#toc)
