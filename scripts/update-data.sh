@@ -29,7 +29,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 # An aggregator adds its own name as the first column of every line it prints (owner 2026-12-14: "if this is an aggregator
-# then we will see aggregator data in just a script"): `[investments] [Stocks        ] [ 191/7118 ] ABLV ...`, run from
+# then we will see aggregator data in just a script"): `[investments] [Stocks        ] [  191/7118 ] ABLV ...`, run from
 # ETFs `[ETFs       ] ...`. A repo's own script (Stocks, a brand) prints no such column. Width 11 = "investments".
 HUB_NAME="$(basename "$PWD")"
 hub_column() { awk -v c="$(printf '[%-11s]' "$HUB_NAME")" '{ print ($0 == "" ? c : c " " $0); fflush() }'; }
@@ -324,7 +324,7 @@ NAME_W=14
 for repo in "${CLONED[@]}"; do [ -f "$repo/scripts/item.ts" ] || [ ${#repo} -le $NAME_W ] || NAME_W=${#repo}; done
 repo_column() {
   awk -v r="$1" -v w="$NAME_W" 'function fields(l,   t, body) {
-      # every line has the same columns after the repo column (owner 2026-12-14): a 13-wide tag (`[ 25/51     ]`, `[ done      ]`,
+      # every line has the same columns after the repo column (owner 2026-12-14): a 13-wide tag (`[   25/51   ]`, `[ done      ]`,
       # blank when the line has none), then TICKER (7) and status (10), then the text; a word tag (`done`, `catalog`) is a status and
       # moves into the status column, a line without a tag has blank tag, ticker and status; counter lines already have them
       if (match(l, /^\[[^]]*\]/) && RLENGTH == 13) { t = substr(l, 1, 13); body = substr(l, 14); sub(/^ /, "", body)
