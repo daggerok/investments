@@ -28,6 +28,12 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
+# An aggregator adds its own name as the first column of every line it prints (owner 2026-12-14: "if this is an aggregator
+# then we will see aggregator data in just a script"): `[investments] [Stocks        ] [ 191/7118 ] ABLV ...`, run from
+# ETFs `[ETFs       ] ...`. A repo's own script (Stocks, a brand) prints no such column. Width 11 = "investments".
+HUB_NAME="$(basename "$PWD")"
+hub_column() { awk -v c="$(printf '[%-11s]' "$HUB_NAME")" '{ print ($0 == "" ? c : c " " $0); fflush() }'; }
+
 # the whole body is one brace group: bash parses it completely before running anything, so
 # replacing this file mid-run (git pull) cannot make bash resume reading at a stale offset
 {
@@ -385,5 +391,5 @@ done
   echo "Logs: $LOGS"
 } | tee "$LOGS/summary.log"
 [ "$FAILED" -eq 0 ] || exit 1
-}
-exit $?
+} 2>&1 | hub_column
+exit "${PIPESTATUS[0]}"
