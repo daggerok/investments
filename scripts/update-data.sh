@@ -328,7 +328,7 @@ repo_column() {
       # blank when the line has none), then TICKER (7) and status (10), then the text; a word tag (`done`, `catalog`) is a status and
       # moves into the status column, a line without a tag has blank tag, ticker and status; counter lines already have them
       if (match(l, /^\[[^]]*\]/) && RLENGTH == 13) { t = substr(l, 1, 13); body = substr(l, 14); sub(/^ /, "", body)
-        if (t ~ /^\[ *[0-9]+\/[0-9]+ *\]$/) return l
+        if (t ~ /^\[ *[0-9]+\/[0-9]+ *\]$/ || t ~ /^\[ +\]$/) return l
         gsub(/^\[ +| +\]$/, "", t); return sprintf("[%11s] %7s%-10s", "", "", t) body }
       return sprintf("[%11s] %17s", "", "") l }
 BEGIN { col = sprintf("[%-" w "s] ", r); bare = sprintf("[%-" w "s]", r); pre = "[" r }
