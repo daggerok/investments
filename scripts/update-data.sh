@@ -20,7 +20,10 @@
 # Each repo prints when it started and finished and how long it took; the summary repeats it per repo and for the run.
 # With no repo named, Stocks starts first (the longest run, owner 2026-11-27), then the ETF brands in name order; named repos run in the order given.
 # -p N is the total number of repos running at the same time, Stocks included: -p 3 starts Stocks and 2 brands, and 3 brands once Stocks is done; -p 1 runs Stocks, then the brands one by one.
-# -p N (--parallel N, also -j N, --jobs N) updates up to N repos at the same time (owner 2026-11-19, -p 2026-11-24); every output line then starts with [<repo>].
+# -p N (--parallel N) updates up to N repos at the same time (owner 2026-11-19, -p 2026-11-24); every output line then starts with [<repo>].
+# -l N (--limit N, for tests) passes MAX_FETCHES=N to every repo and commits, pushes and publishes nothing: the feed a repo
+# wrote is discarded after its run (Stocks: its feed is not in git, it stays local and is not published). Every flag has an
+# environment variable (UPDATE_DATA_LIMIT, UPDATE_DATA_PARALLEL, UPDATE_DATA_LIST=1, UPDATE_DATA_NO_PUSH=1); a flag beats it.
 # Every run saves its output in logs/update-data/<date>_<time>/: <repo>.log per repo and summary.log (logs/ is
 # gitignored, the last 30 runs are kept), so a failed repo can be read afterwards; the summary names each log.
 # The same file is ETFs/scripts/update-data.sh (ETFs hub) and scripts/update-data.sh (investments): change both together.
@@ -48,14 +51,18 @@ Usage: ./scripts/update-data.sh [options] [repo ...]
                               ./scripts/update-data.sh VanEck Tema
                               ./scripts/update-data.sh VanEck,Tema
 
-Options:
-  --no-push                 commit the new data but do not push it
-  -l, --list                only print the repos that would be updated, in the order they start, touch nothing
-  -p N, --parallel N, -j N, --jobs N
-                            update up to N repos at the same time (default 3), Stocks included: -p 3 starts Stocks
-                            and 2 ETF brands; each output line then starts with [<repo>]; -p 1 updates one after
-                            another in plain sections (Stocks first), like a single repo does
-                            Also -pN, -jN, --parallel=N, --jobs=N
+Options (a flag beats its environment variable, which beats the default):
+  --no-push                 commit the new data but do not push it (env UPDATE_DATA_NO_PUSH=1)
+  --list                    only print the repos that would be updated, in the order they start (env UPDATE_DATA_LIST=1)
+  -l N, --limit N           for tests: at most N funds or stocks per repo, nothing committed (env UPDATE_DATA_LIMIT)
+                            MAX_FETCHES=N for every repo; nothing is committed, pushed or published and the data each
+                            repo wrote is discarded after its run (Stocks: its feed is not in git, it stays local)
+                            Also -lN, --limit=N
+                              ./scripts/update-data.sh -l 3 Stocks,AAM
+  -p N, --parallel N        update up to N repos at the same time (default 3), Stocks included (env UPDATE_DATA_PARALLEL)
+                            -p 3 starts Stocks and 2 ETF brands; each output line then starts with [<repo>]; -p 1
+                            updates one after another in plain sections (Stocks first), like a single repo does
+                            Also -pN, --parallel=N
                             Keep N small (3-4): the repos share the SEC and Yahoo rate limits of your IP
                               ./scripts/update-data.sh -p 4
   -h, --help                show this help
@@ -69,18 +76,25 @@ USAGE
 }
 
 die() { echo "update-data.sh: $*" >&2; exit 2; }
+# a wrong number: the same line as every update-data script prints (plan update-data-flags, Contract)
+positive() { [[ "$2" =~ ^[1-9][0-9]*$ ]] || { echo "update-data: $1 needs a positive number, got '$2'" >&2; exit 2; }; }
 
-PUSH=1
-JOBS=3
-LIST_ONLY=0
+# every flag has an environment variable; a flag given below beats it
+PUSH=1; [ "${UPDATE_DATA_NO_PUSH:-0}" != 1 ] || PUSH=0
+LIST_ONLY=0; [ "${UPDATE_DATA_LIST:-0}" != 1 ] || LIST_ONLY=1
+LIMIT="${UPDATE_DATA_LIMIT:-}"; LIMIT_FLAG=UPDATE_DATA_LIMIT
+JOBS="${UPDATE_DATA_PARALLEL:-3}"; JOBS_FLAG=UPDATE_DATA_PARALLEL
 SELECTED=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-push) PUSH=0 ;;
-    -l|--list) LIST_ONLY=1 ;;
-    -p|--parallel|-j|--jobs) shift; JOBS="${1:-}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "-p needs a positive number of parallel repos" ;;
-    --parallel=*|--jobs=*) JOBS="${1#*=}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "-p needs a positive number of parallel repos" ;;
-    -p[1-9]*|-j[1-9]*) JOBS="${1#-?}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "-p needs a positive number of parallel repos" ;;
+    --list) LIST_ONLY=1 ;;
+    -l|--limit) LIMIT="${2:-}"; LIMIT_FLAG=-l; positive -l "$LIMIT"; shift ;;
+    --limit=*) LIMIT="${1#*=}"; LIMIT_FLAG=-l; positive -l "$LIMIT" ;;
+    -l?*) LIMIT="${1#-l}"; LIMIT_FLAG=-l; positive -l "$LIMIT" ;;
+    -p|--parallel) JOBS="${2:-}"; JOBS_FLAG=-p; positive -p "$JOBS"; shift ;;
+    --parallel=*) JOBS="${1#*=}"; JOBS_FLAG=-p; positive -p "$JOBS" ;;
+    -p?*) JOBS="${1#-p}"; JOBS_FLAG=-p; positive -p "$JOBS" ;;
     -h|--help) usage; exit 0 ;;
     -*) die "unknown option: $1 (see ./scripts/update-data.sh --help)" ;;
     *)
@@ -92,6 +106,11 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# the values that came from the environment are checked here, named by their variable
+[ -z "$LIMIT" ] || positive "$LIMIT_FLAG" "$LIMIT"
+positive "$JOBS_FLAG" "$JOBS"
+# a limit run: every repo's updater fetches at most LIMIT funds or stocks (MAX_FETCHES of each repo's update-data.ts)
+[ -z "$LIMIT" ] || export MAX_FETCHES="$LIMIT"
 command -v git >/dev/null 2>&1 || die "git is required"
 command -v bun >/dev/null 2>&1 || die "bun is required (./scripts/install.sh installs it)"
 
@@ -133,6 +152,7 @@ LIST=(${EARLY[@]+"${EARLY[@]}"} ${LATE[@]+"${LATE[@]}"}); PLAIN=("${LIST[@]}")
 if [ "$LIST_ONLY" = 1 ]; then
   printf '%s\n' "${LIST[@]}"
   echo "${#LIST[@]} repo(s) would be updated, up to $JOBS at a time."
+  if [ -n "$LIMIT" ]; then echo "limit: $LIMIT per repo (for tests, nothing committed), parallel: $JOBS"; else echo "limit: none, parallel: $JOBS"; fi
   exit 0
 fi
 
@@ -204,6 +224,8 @@ update_local_only() {
   bun ./scripts/update-data.ts ${signals[@]+"${signals[@]}"}
   code=$?
   [ $code -eq 0 ] || { fail "update-data.ts exited $code: $feed updated locally, not published"; return $code; }
+  # a limit run: the feed is not in git, so nothing can be discarded; it stays local, never pruned or published
+  if [ -n "$LIMIT" ]; then UPDATE_STATE="limit run: not published, local feed only"; return 0; fi
   # the folders of delisted stocks the index dropped (no price for 60 days): removed on every run, not by hand once a quarter
   if grep -q -- "'--prune'" scripts/update-data.ts; then
     echo "Removing delisted folders (./scripts/update-data.ts --prune) ..."
@@ -274,6 +296,12 @@ update_repo() {
   bun ./scripts/update-data.ts
   code=$?
   # like the workflow: a run that failed for some funds still keeps every fund complete, so its data is committed
+  if [ -n "$LIMIT" ]; then
+    # a limit run commits nothing: what the updater wrote is thrown away, the tree is as clean as before
+    git checkout -q -- "$feed" && git clean -qfd -- "$feed" || { fail "limit run: cannot discard the data in $feed"; return 1; }
+    UPDATE_STATE="limit run: data discarded$( [ $code -eq 0 ] || echo ", update-data.ts exited $code")"
+    return $code
+  fi
   [ $code -eq 0 ] || echo "update-data.ts exited with $code: committing what it wrote, like the workflow"
 
   if [ -n "$shared" ]; then

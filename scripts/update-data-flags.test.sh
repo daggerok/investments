@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Tests of the flags of scripts/update-data.sh (plan update-data-flags, phase 7): -l N (limit, for tests), -p N (parallel),
+# --list, --no-push, -h and their environment variables UPDATE_DATA_LIMIT, UPDATE_DATA_PARALLEL, UPDATE_DATA_LIST and
+# UPDATE_DATA_NO_PUSH. Home: investments/scripts/update-data-flags.test.sh, started by investments.test.ts; the same
+# script is ETFs/scripts/update-data.sh (UPDATE_DATA_SH points at another copy).
+# Everything runs in a temp folder: made-up repos with a fake scripts/update-data.ts and local bare repos as remotes, so
+# no updater of a real repo starts, nothing is fetched and the real clones are untouched.
+#   bash scripts/update-data-flags.test.sh
+# Prints "ok N - name" or "not ok N - name" per check; exit 0 when all passed, 1 when one failed, 2 when it cannot run.
+
+set -uo pipefail
+SH="${UPDATE_DATA_SH:-$(cd "$(dirname "$0")" && pwd)/update-data.sh}"
+command -v git >/dev/null 2>&1 || { echo "git is required"; exit 2; }
+command -v bun >/dev/null 2>&1 || { echo "bun is required"; exit 2; }
+[ -f "$SH" ] || { echo "no script to test: $SH"; exit 2; }
+# no global git config and a fixed identity: the same result on every machine
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=Demo GIT_AUTHOR_EMAIL=demo@example.com GIT_COMMITTER_NAME=Demo GIT_COMMITTER_EMAIL=demo@example.com
+# the flags under test come only from the command lines below
+unset UPDATE_DATA_LIMIT UPDATE_DATA_PARALLEL UPDATE_DATA_LIST UPDATE_DATA_NO_PUSH UPDATE_DATA_RESERVED_FILE MAX_FETCHES
+export SEC_UA="Demo demo@example.com"
+
+TMP="$(mktemp -d "${TEST_TMP:-${TMPDIR:-/tmp}}/update-data-flags.XXXXXX")" || exit 2
+trap 'rm -rf "$TMP"' EXIT
+INV="$TMP/investments"
+mkdir -p "$INV/scripts" "$TMP/remotes" "$TMP/seed"
+cp "$SH" "$INV/scripts/update-data.sh"
+CALLS="$TMP/calls.log"; : > "$CALLS"
+export FAKE_CALLS="$CALLS"
+
+N=0; FAILS=0
+ok() { N=$((N + 1)); echo "ok $N - $1"; }
+bad() { N=$((N + 1)); FAILS=$((FAILS + 1)); echo "not ok $N - $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | head -40 | sed 's/^/    | /'; }
+# is <name> <got> <expected>; has / hasnot <name> <text> <extended regex a line must (not) match>
+is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', expected '$3'"; fi; }
+has() { if printf '%s\n' "$2" | grep -Eq -- "$3"; then ok "$1"; else bad "$1: no line matches $3" "$2"; fi; }
+hasnot() { if printf '%s\n' "$2" | grep -Eq -- "$3"; then bad "$1: a line matches $3" "$2"; else ok "$1"; fi; }
+
+# repo <name> <workflow lines> <updater body>: a made-up data repo in $INV, cloned from a local bare remote
+repo() {
+  local name="$1" workflow="$2" updater="$3"
+  git init -q --bare -b main "$TMP/remotes/$name.git"
+  git init -q -b main "$TMP/seed/$name"
+  mkdir -p "$TMP/seed/$name/.github/workflows" "$TMP/seed/$name/scripts"
+  ( cd "$TMP/seed/$name" || exit 1
+    printf '%s\n' "$workflow" > .github/workflows/update-data.yml
+    printf '%s\n' "$updater" > scripts/update-data.ts
+    printf '%s\n' "await Bun.write(process.env.FAKE_CALLS + '.commit', 'data-commit.ts ran');" > scripts/data-commit.ts
+    printf '%s\n' "{\"name\":\"$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')\",\"private\":true}" > package.json
+    printf '%s\n' node_modules/ api/stocks/ > .gitignore
+    git add -A && git commit -q -m "feat: first" && git remote add origin "$TMP/remotes/$name.git" && git push -q -u origin main
+  ) >/dev/null 2>&1 || { echo "fixture failed: repo $name"; exit 2; }
+  git clone -q "$TMP/remotes/$name.git" "$INV/$name" || { echo "fixture failed: clone $name"; exit 2; }
+}
+# the fake updater: logs its arguments and MAX_FETCHES, then writes a changed and a new file into its feed
+updater() { # $1: the feed folder
+  printf '%s\n' "import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';" \
+    "appendFileSync(process.env.FAKE_CALLS!, \`\${process.cwd().split('/').pop()} \${process.argv.slice(2).join(' ') || '(run)'} MAX_FETCHES=\${process.env.MAX_FETCHES ?? ''}\\n\`);" \
+    "// '--prune' is supported, like the Stocks updater" \
+    "if (process.argv.length === 2) { mkdirSync('$1', { recursive: true }); writeFileSync('$1/data.json', String(Date.now())); writeFileSync('$1/new-' + Date.now() + '.json', '1'); }"
+}
+repo Shared "          bun ./scripts/data-commit.ts api/shared" "$(updater api/shared)"
+( cd "$INV/Shared" && mkdir -p api/shared && echo old > api/shared/data.json && git add -A && git commit -q -m "chore(data): first" && git push -q origin main ) >/dev/null 2>&1
+repo Plain "$(printf '%s\n' '          git add api/plain' '          git commit -m "chore(data): update Plain ETF data"')" "$(updater api/plain)"
+( cd "$INV/Plain" && mkdir -p api/plain && echo old > api/plain/data.json && git add -A && git commit -q -m "chore(data): first" && git push -q origin main ) >/dev/null 2>&1
+repo Stocks "$(printf '%s\n' '          path: api/stocks' '        run: bun ./scripts/update-data.ts --publish --no-build')" "$(updater api/stocks)"
+
+run() { ( cd / && bash "$INV/scripts/update-data.sh" "$@" 2>&1 < /dev/null ) | sed -E 's/^\[investments\] ?//'; }
+limit_line() { printf '%s\n' "$1" | grep '^limit: '; }
+
+# help
+out="$(run -h)"; code=$?
+is "-h: exit 0" "$code" 0
+has "-h: -l is the limit, for tests, with its env var on the same line" "$out" '^  -l N, --limit N +for tests: .*\(env UPDATE_DATA_LIMIT\)$'
+has "-h: -p with its env var on the same line" "$out" '^  -p N, --parallel N +.*\(env UPDATE_DATA_PARALLEL\)$'
+has "-h: --list only long, with its env var" "$out" '^  --list +.*\(env UPDATE_DATA_LIST=1\)$'
+has "-h: --no-push with its env var" "$out" '^  --no-push +.*\(env UPDATE_DATA_NO_PUSH=1\)$'
+hasnot "-h: no -j or --jobs" "$out" '(^| )(-j|--jobs)([ ,N=]|$)'
+is "--help is -h" "$(run --help)" "$out"
+
+# --list prints the parsed limit and parallel; each flag form and its env var give the same output
+base="$(run --list)"
+is "--list: default limit and parallel" "$(limit_line "$base")" "limit: none, parallel: 3"
+has "--list: Stocks first" "$(printf '%s\n' "$base" | head -1)" '^Stocks$'
+want="$(run --list -l 3 -p 2)"
+is "--list -l 3 -p 2" "$(limit_line "$want")" "limit: 3 per repo (for tests, nothing committed), parallel: 2"
+is "-l3 -p2 == -l 3 -p 2" "$(run --list -l3 -p2)" "$want"
+is "--limit 3 --parallel 2 == -l 3 -p 2" "$(run --list --limit 3 --parallel 2)" "$want"
+is "--limit=3 --parallel=2 == -l 3 -p 2" "$(run --list --limit=3 --parallel=2)" "$want"
+is "UPDATE_DATA_LIMIT=3 UPDATE_DATA_PARALLEL=2 == -l 3 -p 2" "$(UPDATE_DATA_LIMIT=3 UPDATE_DATA_PARALLEL=2 run --list)" "$want"
+is "UPDATE_DATA_LIST=1 == --list" "$(UPDATE_DATA_LIST=1 run -l 3 -p 2)" "$want"
+is "flag beats env: UPDATE_DATA_LIMIT=9 UPDATE_DATA_PARALLEL=8 -l 3 -p 2" "$(UPDATE_DATA_LIMIT=9 UPDATE_DATA_PARALLEL=8 run --list -l 3 -p 2)" "$want"
+is "flag beats a wrong env: UPDATE_DATA_LIMIT=x -l 3 -p 2" "$(UPDATE_DATA_LIMIT=x run --list -l 3 -p 2)" "$want"
+is "--list with names: limit line too" "$(limit_line "$(run --list -l 2 Plain,stocks)")" "limit: 2 per repo (for tests, nothing committed), parallel: 3"
+
+# wrong values and removed flags exit 2
+for args in "-j 2" "--jobs 2" "-j2" "--jobs=2"; do
+  # shellcheck disable=SC2086
+  out="$(run --list $args)"; code=$?
+  is "$args: exit 2 (removed)" "$code" 2
+  has "$args: unknown option" "$out" '^update-data.sh: unknown option: -'
+done
+out="$(run --list -l x)"; code=$?
+is "-l x: exit 2" "$code" 2
+is "-l x: the message" "$out" "update-data: -l needs a positive number, got 'x'"
+out="$(run --list -l 0)"; code=$?
+is "-l 0: exit 2" "$code" 2
+out="$(run --list -l)"; code=$?
+is "-l at the end: exit 2" "$code" 2
+is "-l at the end: the message" "$out" "update-data: -l needs a positive number, got ''"
+out="$(run --list -p x)"; code=$?
+is "-p x: exit 2" "$code" 2
+is "-p x: the message" "$out" "update-data: -p needs a positive number, got 'x'"
+out="$(UPDATE_DATA_LIMIT=0 run --list)"; code=$?
+is "UPDATE_DATA_LIMIT=0: exit 2" "$code" 2
+is "UPDATE_DATA_LIMIT=0: the message names the variable" "$out" "update-data: UPDATE_DATA_LIMIT needs a positive number, got '0'"
+out="$(UPDATE_DATA_PARALLEL=y run --list)"; code=$?
+is "UPDATE_DATA_PARALLEL=y: exit 2" "$code" 2
+
+# a limit run with the fake updaters: MAX_FETCHES reaches every repo, nothing is committed, pushed or published, every tree stays clean
+before="$(for r in Shared Plain Stocks; do git -C "$TMP/remotes/$r.git" rev-parse main; done)"
+out="$(run -l 2 -p 1)"; code=$?
+is "limit run: exit 0" "$code" 0
+has "limit run: Shared data discarded" "$out" '^OK      Shared: limit run: data discarded \('
+has "limit run: Plain data discarded" "$out" '^OK      Plain: limit run: data discarded \('
+has "limit run: Stocks local only" "$out" '^OK      Stocks: limit run: not published, local feed only \('
+is "limit run: every updater got MAX_FETCHES=2" "$(grep -c '(run) MAX_FETCHES=2$' "$CALLS")" 3
+has "limit run: Stocks restores its published feed first" "$(cat "$CALLS")" '^Stocks --restore-from --if-newer MAX_FETCHES=2$'
+hasnot "limit run: Stocks is neither pruned nor published" "$(cat "$CALLS")" '^Stocks .*--(prune|publish)'
+is "limit run: data-commit.ts never ran" "$([ -e "$CALLS.commit" ] && echo ran || echo no)" no
+is "limit run: no remote moved" "$(for r in Shared Plain Stocks; do git -C "$TMP/remotes/$r.git" rev-parse main; done)" "$before"
+is "limit run: no local commit" "$(for r in Shared Plain Stocks; do git -C "$INV/$r" rev-list --count origin/main..main; done | tr '\n' ' ')" "0 0 0 "
+is "limit run: git status --short is clean in every repo" "$(for r in Shared Plain Stocks; do git -C "$INV/$r" status --short; done)" ""
+is "limit run: the Stocks feed stays local (gitignored)" "$([ -s "$INV/Stocks/api/stocks/data.json" ] && echo yes || echo no)" yes
+: > "$CALLS"
+out="$(UPDATE_DATA_LIMIT=1 run -p 2 Shared Plain)"; code=$?
+is "UPDATE_DATA_LIMIT=1, parallel: exit 0" "$code" 0
+is "UPDATE_DATA_LIMIT=1, parallel: MAX_FETCHES=1 in both" "$(grep -c '(run) MAX_FETCHES=1$' "$CALLS")" 2
+is "UPDATE_DATA_LIMIT=1, parallel: clean trees" "$(for r in Shared Plain; do git -C "$INV/$r" status --short; done)" ""
+
+echo "$N checks, $FAILS failed"
+[ "$FAILS" -eq 0 ]

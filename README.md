@@ -48,7 +48,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 **Scripts**
 - `install.sh` clones the ETFs hub, Stocks and the 29 brands, and installs bun when missing
 - `update.sh` fast-forwards `main` of every cloned repo
-- `update-data.sh` refreshes the data of Stocks and the brands, commits and pushes it, with a log per run; every line starts with the repo column and the progress lines keep aligned columns (repo, `[ n/N ]`, ticker, status, details)
+- `update-data.sh` refreshes the data of Stocks and the brands, commits and pushes it, with a log per run; every line starts with the repo column and the progress lines keep aligned columns (repo, `[ n/N ]`, ticker, status, details); `-l N` is a test run (at most N funds or stocks per repo, nothing committed or published, the data discarded), `-p N` repos at once, `--list` only lists; each flag has an env var (`UPDATE_DATA_LIMIT`, `UPDATE_DATA_PARALLEL`, `UPDATE_DATA_LIST=1`, `UPDATE_DATA_NO_PUSH=1`)
 - `clean.sh` removes cloned repos, never one with unsaved work
 - `sec-ua.sh` copies the SEC contact into the secret of every repo that needs it
 - `build-apps.sh` builds the apps for the local server
@@ -85,7 +85,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 **Скрипты**
 - `install.sh` клонирует хаб ETFs, Stocks и 29 брендов и ставит bun, если его нет
 - `update.sh` подтягивает `main` каждого клонированного репозитория
-- `update-data.sh` обновляет данные Stocks и брендов, коммитит и пушит их, с логом на каждый запуск; каждая строка начинается с колонки репо, строки прогресса идут ровными колонками (репо, `[ n/N ]`, тикер, статус, подробности)
+- `update-data.sh` обновляет данные Stocks и брендов, коммитит и пушит их, с логом на каждый запуск; каждая строка начинается с колонки репо, строки прогресса идут ровными колонками (репо, `[ n/N ]`, тикер, статус, подробности); `-l N` - тестовый запуск (не больше N фондов или акций на репо, ничего не коммитится и не публикуется, данные удаляются), `-p N` - репо одновременно, `--list` - только список; у каждого флага есть переменная окружения (`UPDATE_DATA_LIMIT`, `UPDATE_DATA_PARALLEL`, `UPDATE_DATA_LIST=1`, `UPDATE_DATA_NO_PUSH=1`)
 - `clean.sh` удаляет клонированные репозитории, но не тот, где есть несохраненная работа
 - `sec-ua.sh` копирует контакт для SEC в секрет каждого нужного репозитория
 - `build-apps.sh` собирает приложения для локального сервера
