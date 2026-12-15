@@ -44,6 +44,12 @@ describe('scripts', () => {
     expect(run.stdout + run.stderr).toContain('29 checks, 0 failed');
     expect(run.status).toBe(0);
   }, 300000);
+
+  test('update-data.sh flags: -l limit, -p parallel, --list, their env vars, and a limit run that commits nothing', () => {
+    const run = spawnSync('bash', [join(__dirname, 'update-data-flags.test.sh')], { encoding: 'utf8' });
+    expect(run.stdout + run.stderr).toMatch(/\n\d+ checks, 0 failed\n/);
+    expect(run.status).toBe(0);
+  }, 300000);
 });
 
 describe('serve.ts resolveRequest', () => {
