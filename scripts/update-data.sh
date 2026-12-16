@@ -33,10 +33,10 @@ cd "$(dirname "$0")/.." || exit 1
 
 # An aggregator adds its own name as the first column of every line it prints (owner 2026-12-14: "if this is an aggregator
 # then we will see aggregator data in just a script"): `investments  Stocks           191/7118  ABLV ...`, run from
-# ETFs `ETFs         ...`. A repo's own script (Stocks, a brand) prints no such column. Width 11 = "investments", then two
-# spaces, no brackets (owner 2026-12-15, etf-std OUTPUT.md "Line tags and columns").
+# ETFs `ETFs         ...`. A repo's own script (Stocks, a brand) prints no such column. Width 11 = "investments", then one
+# space, no brackets (owner 2026-12-15, etf-std OUTPUT.md "Line tags and columns").
 HUB_NAME="$(basename "$PWD")"
-hub_column() { awk -v c="$(printf '%-11s' "$HUB_NAME")" -v n="$HUB_NAME" '{ print ($0 == "" ? n : c "  " $0); fflush() }'; }
+hub_column() { awk -v c="$(printf '%-11s' "$HUB_NAME")" -v n="$HUB_NAME" '{ print ($0 == "" ? n : c " " $0); fflush() }'; }
 
 # the whole body is one brace group: bash parses it completely before running anything, so
 # replacing this file mid-run (git pull) cannot make bash resume reading at a stale offset
@@ -347,7 +347,7 @@ dur() { local t=$1; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t / 360
   elif [ "$t" -ge 60 ]; then printf '%dm%02ds' $((t / 60)) $((t % 60)); else printf '%ds' "$t"; fi; }
 # the repo column in front of every line of a repo (owner 2026-12-14): `<repo>` padded to the longest name of the repos that
 # run next to each other (Stocks and the brands, Northern-Trust; a data repo runs alone after them), at least 14 = the
-# OUTPUT_REPO_WIDTH the updaters use when they print the column themselves (etf-std output block, Stocks), then two spaces, no
+# OUTPUT_REPO_WIDTH the updaters use when they print the column themselves (etf-std output block, Stocks), then one space, no
 # brackets (owner 2026-12-15): a line that already starts with the repo's own column is laid out already and only re-padded,
 # never prefixed twice, so a repo run alone and the hub run show the same columns
 NAME_W=14
@@ -355,15 +355,15 @@ for repo in "${CLONED[@]}"; do [ -f "$repo/scripts/item.ts" ] || [ ${#repo} -le 
 repo_column() {
   awk -v r="$1" -v w="$NAME_W" 'function fields(l,   t, body, n) {
       # every line has the same columns after the repo column (owner 2026-12-14), no brackets (owner 2026-12-15): progress n/N
-      # (n right-aligned to 4, N left-aligned to 4) and two spaces, blank when the line has none, then TICKER (7) and status (10),
+      # (n right-aligned to 4, N left-aligned to 4) and one space, blank when the line has none, then TICKER (7) and status (10),
       # then the text. A line the repo did not lay out keeps its 13-wide tag (`[   25/51   ]`, `[ done      ]`): here the brackets
-      # go, a word tag (`done`, `catalog`) is a status and moves into the status column, a line without a tag gets 28 spaces
+      # go, a word tag (`done`, `catalog`) is a status and moves into the status column, a line without a tag gets 27 spaces
       if (match(l, /^\[[^]]*\]/) && RLENGTH == 13) { t = substr(l, 2, 11); body = substr(l, 14); sub(/^ /, "", body); gsub(/^ +| +$/, "", t)
-        if (t ~ /^[0-9]+\/[0-9]+$/) { split(t, n, "/"); return sprintf("%4s/%-4s  ", n[1], n[2]) body }
-        if (t == "") return sprintf("%11s", "") body
-        return sprintf("%18s%-10s", "", t) body }
-      return sprintf("%28s", "") l }
-BEGIN { col = sprintf("%-" w "s  ", r); own = sprintf("%-" (length(r) > 14 ? length(r) : 14) "s  ", r) }
+        if (t ~ /^[0-9]+\/[0-9]+$/) { split(t, n, "/"); return sprintf("%4s/%-4s ", n[1], n[2]) body }
+        if (t == "") return sprintf("%10s", "") body
+        return sprintf("%17s%-10s", "", t) body }
+      return sprintf("%27s", "") l }
+BEGIN { col = sprintf("%-" w "s ", r); own = sprintf("%-" (length(r) > 14 ? length(r) : 14) "s ", r) }
     { line = $0
       # a line that starts with the own column of the repo (the updater printed it, OUTPUT_REPO_WIDTH 14) is laid out already
       if (line == "" || line == r) print r; else if (index(line, own) == 1) print col substr(line, length(own) + 1); else print col fields(line)

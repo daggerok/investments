@@ -65,7 +65,7 @@ repo Plain "$(printf '%s\n' '          git add api/plain' '          git commit 
 ( cd "$INV/Plain" && mkdir -p api/plain && echo old > api/plain/data.json && git add -A && git commit -q -m "chore(data): first" && git push -q origin main ) >/dev/null 2>&1
 repo Stocks "$(printf '%s\n' '          path: api/stocks' '        run: bun ./scripts/update-data.ts --publish --no-build')" "$(updater api/stocks)"
 
-run() { ( cd / && bash "$INV/scripts/update-data.sh" "$@" 2>&1 < /dev/null ) | sed -E 's/^investments(  |$)//'; }
+run() { ( cd / && bash "$INV/scripts/update-data.sh" "$@" 2>&1 < /dev/null ) | sed -E 's/^investments( |$)//'; }
 limit_line() { printf '%s\n' "$1" | grep '^limit: '; }
 
 # help
