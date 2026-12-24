@@ -30,6 +30,10 @@
 # --tradingview (env UPDATE_DATA_TRADINGVIEW=1) is local only: instead of the updaters the workspace tool
 # ../scripts/tradingview/update.ts writes TradingView patches into investments/.tradingview/ for the local app; no git, nothing
 # published, refused in CI. TICKERS="SCHD SPY" limits it to these tickers, -l N to the first N funds per repo.
+# --publish (only with --tradingview, env UPDATE_DATA_PUBLISH=1) then writes the tickers each round checked into api/<slug>/
+# of their repos in ../investments (scripts/tradingview-overlay.ts) and publishes them, one repo after another: a brand with
+# its own scripts/data-commit.ts (commit and push), Stocks with update-data.ts --publish. Tickers outside the round keep
+# their files; api/<slug>/tradingview.json makes the data runs on GitHub leave the published ones alone for 60 minutes.
 # The same file is ETFs/scripts/update-data.sh (ETFs hub) and scripts/update-data.sh (investments): change both together.
 
 set -uo pipefail
@@ -74,7 +78,11 @@ Options (a flag beats its environment variable, which beats the default):
                               ./scripts/update-data.sh -l 3 Stocks,AAM
   --tradingview             local app only (env UPDATE_DATA_TRADINGVIEW=1): Stocks and ETF brand prices, NAV, AUM, dividends from
                             your TradingView session into investments/.tradingview/, shown by investments/scripts/serve.ts;
-                            no updater, git or publish. TICKERS="SCHD SPY" limits it to these tickers
+                            no updater, git or publish without --publish. TICKERS="SCHD SPY" limits it to these tickers
+  --publish                 with --tradingview only (env UPDATE_DATA_PUBLISH=1): after each round write its tickers into the
+                            data of their repos, commit and push them (Stocks: publish the site); other tickers stay as they
+                            are and nothing is committed when nothing changed
+                              TICKERS=SCHD ./scripts/update-data.sh Schwab --tradingview --publish
   -p N, --parallel N        update up to N repos at the same time (default 3), Stocks included (env UPDATE_DATA_PARALLEL)
                             -p 3 starts Stocks and 2 ETF brands; each output line then starts with [<repo>]; -p 1
                             updates one after another in plain sections (Stocks first), like a single repo does
@@ -121,6 +129,10 @@ fi
 if [ "$WATCH" = 1 ]; then
   INTERVAL="${INTERVAL:-0}"
   SELF="$PWD/scripts/update-data.sh"
+  # a wrong --publish line stops here, not in every run of the loop
+  case " ${CHILD[*]-} ${UPDATE_DATA_PUBLISH:-0} " in *' --publish '* | *' 1 ')
+    checked="$(UPDATE_DATA_WATCH='' UPDATE_DATA_INTERVAL='' "$SELF" ${CHILD[@]+"${CHILD[@]}"} --list 2>&1)" || { code=$?; printf '%s\n' "$checked" | sed "s/^$HUB_NAME *//"; exit "$code"; } ;;
+  esac
   # the pause sleeps in the background, where Ctrl-C is ignored: the trap stops it, or it would keep the output open
   SLEEP_PID=''
   trap '[ -z "$SLEEP_PID" ] || kill "$SLEEP_PID" 2>/dev/null; echo; echo "watch: stopped"; exit 0' INT TERM
@@ -150,12 +162,14 @@ LIST_ONLY=0; [ "${UPDATE_DATA_LIST:-0}" != 1 ] || LIST_ONLY=1
 LIMIT="${UPDATE_DATA_LIMIT:-}"; LIMIT_FLAG=UPDATE_DATA_LIMIT
 JOBS="${UPDATE_DATA_PARALLEL:-3}"; JOBS_FLAG=UPDATE_DATA_PARALLEL
 TRADINGVIEW=0; [ "${UPDATE_DATA_TRADINGVIEW:-0}" != 1 ] || TRADINGVIEW=1
+PUBLISH=0; [ "${UPDATE_DATA_PUBLISH:-0}" != 1 ] || PUBLISH=1
 SELECTED=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-push) PUSH=0 ;;
     --list) LIST_ONLY=1 ;;
     --tradingview) TRADINGVIEW=1 ;;
+    --publish) PUBLISH=1 ;;
     -l|--limit) LIMIT="${2:-}"; LIMIT_FLAG=-l; positive -l "$LIMIT"; shift ;;
     --limit=*) LIMIT="${1#*=}"; LIMIT_FLAG=-l; positive -l "$LIMIT" ;;
     -l?*) LIMIT="${1#-l}"; LIMIT_FLAG=-l; positive -l "$LIMIT" ;;
@@ -176,6 +190,12 @@ done
 # the values that came from the environment are checked here, named by their variable
 [ -z "$LIMIT" ] || positive "$LIMIT_FLAG" "$LIMIT"
 positive "$JOBS_FLAG" "$JOBS"
+# --publish sends data to public repositories, so it never works by accident
+if [ "$PUBLISH" = 1 ]; then
+  [ "$TRADINGVIEW" = 1 ] || die "--publish works with --tradingview only (a run without it commits and pushes by itself)"
+  [ -z "$LIMIT" ] || die "--publish does not go with -l: a limit run is a test and publishes nothing; name the tickers with TICKERS"
+  [ "$PUSH" = 1 ] || die "--publish does not go with --no-push"
+fi
 # a limit run: every repo's updater fetches at most LIMIT funds or stocks (MAX_FETCHES of each repo's update-data.ts)
 [ -z "$LIMIT" ] || export MAX_FETCHES="$LIMIT"
 command -v git >/dev/null 2>&1 || die "git is required"
@@ -223,14 +243,11 @@ if [ "$LIST_ONLY" = 1 ]; then
   exit 0
 fi
 
-# TradingView: the workspace tool instead of the updaters; no git, no SEC contact
+# TradingView is local only: refused in CI before anything is written
 if [ "$TRADINGVIEW" = 1 ]; then
   [ -z "${CI:-}${GITHUB_ACTIONS:-}" ] || { echo "update-data.sh: --tradingview is local only, it does not run in CI" >&2; exit 1; }
   [ -f ../scripts/tradingview/update.ts ] || die "--tradingview needs the workspace scripts/tradingview folder"
-  LOGS="logs/update-data/$(date '+%Y-%m-%d_%H%M%S')"
-  mkdir -p "$LOGS" || die "cannot create $LOGS"
-  ls -1 logs/update-data | sort -r | tail -n +31 | while read -r old; do rm -rf "logs/update-data/$old"; done
-  exec bun ../scripts/tradingview/update.ts --logs "$LOGS" "${LIST[@]}"
+  [ "$PUBLISH" = 0 ] || [ -f ../investments/scripts/tradingview-overlay.ts ] || die "--publish needs the investments clone next to this folder"
 fi
 
 # the SEC contact (2026-12-09), never in a repo file: every updater takes SEC_UA from the environment, else the one line of
@@ -238,6 +255,8 @@ fi
 # Without both, Stocks stops and the ETF brands skip their SEC EDGAR fallback. ./scripts/sec-ua.sh copies the file into the
 # repository secret SEC_UA of every repo (investments only)
 SEC_UA_FILE="$HOME/.config/daggerok/sec-ua"
+# TradingView asks nothing from the SEC
+if [ "$TRADINGVIEW" = 0 ]; then
 if [ -z "${SEC_UA:-}" ] && [ ! -s "$SEC_UA_FILE" ] && [ -t 0 ]; then
   # straight to the terminal: the column filter prints whole lines only, so the question would show up after the answer
   SEC_UA_ASK="SEC EDGAR asks automated tools for a contact (SEC_UA). Your name and email, saved once in $SEC_UA_FILE: "
@@ -253,6 +272,7 @@ if [ -z "${SEC_UA:-}" ] && [ ! -s "$SEC_UA_FILE" ] && [ -t 0 ]; then
   unset SEC_UA_LINE SEC_UA_ASK
 fi
 [ -n "${SEC_UA:-}" ] || [ -s "$SEC_UA_FILE" ] || echo "SEC_UA is not set and $SEC_UA_FILE is missing: Stocks will fail and the ETF brands skip their SEC EDGAR fallback; run this script once in a terminal (it asks) or write '<your name> <your email>' into that file"
+fi
 
 RESULTS=()
 FAILED=0
@@ -510,6 +530,126 @@ update_repo() {
   return 1
 }
 
+# --tradingview --publish -------------------------------------------------------------------------------------------------
+
+# the generatedAt of an index.json read from stdin
+index_stamp() { sed -nE 's/^"generatedAt": "([^"]+)",?$/\1/p' | head -1; }
+
+# the local api/stocks becomes the published one or stays equal to it: a local feed newer than the site holds data that was
+# never published, and a publish from it would change tickers the round did not name. Run inside the Stocks clone
+restore_published() {
+  local site="" here=""
+  bun ./scripts/update-data.ts --restore-from --if-newer || return 1
+  if git fetch -q --depth 1 --no-tags origin gh-pages 2>/dev/null; then site="$(git show FETCH_HEAD:api/stocks/index.json 2>/dev/null | index_stamp)"; fi
+  [ ! -f api/stocks/index.json ] || here="$(index_stamp < api/stocks/index.json)"
+  if [ -n "$site" ] && [[ "$here" > "$site" ]]; then
+    echo "the local api/stocks ($here) is newer than the site ($site): replaced by the published feed before the publish"
+    bun ./scripts/update-data.ts --restore-from --yes || return 1
+  fi
+}
+
+# a Stocks clone that may be published from: on main, clean, pulled, installed, with the published feed. Run inside it
+ready_stocks() {
+  local branch
+  branch="$(git branch --show-current)"
+  [ "$branch" = "main" ] || { fail "on '${branch:-detached HEAD}', not main: skipped (switch to main first)"; return 1; }
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    fail "uncommitted changes: skipped (commit or stash them first)"; git status --short --untracked-files=no; return 1
+  fi
+  git pull --ff-only origin main || follow_squashed main || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
+  ! skip_unfinished_work main || return 1
+  bun install --frozen-lockfile || { fail "bun install --frozen-lockfile failed"; return 1; }
+  restore_published || { fail "restoring the published api/stocks failed"; return 1; }
+}
+prepare_stocks() { cd Stocks && ready_stocks; }
+
+# write the tickers of the round into the feed of <repo> and publish them; run inside investments
+publish_repo() {
+  local repo="$1" workflow feed shared branch files stamped text out log before sha="" overlay="$PWD/scripts/tradingview-overlay.ts"
+  workflow="$repo/.github/workflows/update-data.yml"
+  [ -f "$workflow" ] || { fail "no $workflow"; return 1; }
+  shared="$(sed -nE 's/^[[:space:]]*bun \.\/scripts\/data-commit\.ts (api(\/[A-Za-z0-9._-]+)?)([[:space:]].*)?$/\1/p' "$workflow" | head -1)"
+  feed="$shared"
+  if [ -z "$shared" ]; then
+    publishes_itself "$repo" || { fail "$workflow does not commit with scripts/data-commit.ts: not published"; return 1; }
+    feed="$(sed -nE 's/^[[:space:]]*path: (api\/[A-Za-z0-9._-]+)[[:space:]]*$/\1/p' "$workflow" | head -1)"
+    [ -n "$feed" ] || { fail "cannot read the feed folder from $workflow"; return 1; }
+  fi
+  cd "$repo" || { fail "cannot enter $repo"; return 1; }
+  if [ -z "$shared" ]; then
+    ready_stocks || return 1
+  else
+    branch="$(git branch --show-current)"
+    [ "$branch" = "main" ] || { fail "on '${branch:-detached HEAD}', not main: skipped (switch to main first)"; return 1; }
+    if [ -n "$(git status --porcelain --untracked-files=no -- . ":(exclude)$feed")" ]; then
+      fail "uncommitted changes outside $feed: skipped (commit or stash them first)"; git status --short --untracked-files=no -- . ":(exclude)$feed"; return 1
+    fi
+    if [ -n "$(git status --porcelain -- "$feed")" ]; then
+      echo "leftover data of an interrupted run in $feed: discarded, the round writes it again"
+      discard_data "$feed" || { fail "cannot discard the leftover data in $feed"; return 1; }
+    fi
+    git pull --ff-only origin main || follow_squashed main || { fail "git pull --ff-only failed (local main diverged from origin?)"; return 1; }
+    ! skip_unfinished_work main || return 1
+  fi
+  out="$(bun "$overlay" apply "$repo" "$feed" --since "$SINCE")" || { fail "the round could not be written into $feed"; return 1; }
+  read -r files stamped text <<< "$out"
+  if [ -z "$shared" ]; then
+    if [ "$files" = 0 ] && [ "$stamped" = 0 ]; then UPDATE_STATE="unchanged  $text; nothing published"; return 0; fi
+    log="$(bun ./scripts/update-data.ts --publish 2>&1)" || { printf '%s\n' "$log"; fail "update-data.ts --publish failed"; return 1; }
+    printf '%s\n' "$log"
+    sha="$(printf '%s\n' "$log" | sed -nE 's/^.*gh-pages <- ([0-9a-f]+).*$/\1/p' | tail -1)"
+    UPDATE_STATE="published  $text; commit ${sha:-on gh-pages}"
+    return 0
+  fi
+  before="$(git rev-parse HEAD)"
+  log="$(bun ./scripts/data-commit.ts "$feed" 2>&1)" || { printf '%s\n' "$log"; fail "scripts/data-commit.ts failed: the data stays local, the next round publishes it"; return 1; }
+  printf '%s\n' "$log"
+  [ "$(git rev-parse HEAD)" = "$before" ] || sha="$(git rev-parse --short HEAD)"
+  # a data commit an earlier push left behind (only data commits can be there, see skip_unfinished_work)
+  if [ "$(git rev-list --count origin/main..HEAD)" != 0 ]; then
+    git push -q origin main || { fail "git push failed: the data commit stays local, the next round pushes it"; return 1; }
+    sha="$(git rev-parse --short HEAD)"
+  fi
+  if [ -n "$sha" ]; then UPDATE_STATE="published  $text; commit $sha"; else UPDATE_STATE="unchanged  $text; nothing committed"; fi
+}
+
+# the line of <repo> in summary.log of the round gets what the publish did; the workspace script counts these lines
+summary_line() { # <repo> <failed 0|1> <text>
+  [ -f "$LOGS/summary.log" ] || return 0
+  awk -v r="$1: " -v failed="$2" -v text="$3" 'index($0, r) == 9 { if (failed == 1) print "FAILED  " r text; else print $0 "; " text; next } { print }' \
+    "$LOGS/summary.log" > "$OUT/summary.log" && cat "$OUT/summary.log" > "$LOGS/summary.log"
+}
+
+# one round of the workspace tool, then with --publish one repo after another
+tradingview_run() {
+  local repo code=0 round_code count state ok
+  SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # the Stocks valuation is scaled from the published one, so the round reads the site's feed; publish_repo reports a failure
+  if [ "$PUBLISH" = 1 ]; then
+    case " ${LIST[*]} " in *' Stocks '*)
+      ( cd ../investments && run_locked Stocks prepare_stocks ) > "$LOGS/Stocks.log" 2>&1 || echo "Stocks         the published feed was not restored, log: $LOGS/Stocks.log" ;;
+    esac
+  fi
+  bun ../scripts/tradingview/update.ts --logs "$LOGS" "${LIST[@]}" || code=$?
+  [ "$PUBLISH" = 1 ] || return $code
+  for repo in "${LIST[@]}"; do
+    [ ! -f "../investments/$repo/scripts/item.ts" ] || continue
+    round_code=0; count="$(bun ../investments/scripts/tradingview-overlay.ts round "$repo" --since "$SINCE")" || round_code=$?
+    [ "$round_code" != 0 ] || [ "$count" != 0 ] || continue
+    ( cd ../investments && { UPDATE_STATE=""; run_locked "$repo" publish_repo "$repo"; echo "$?|$UPDATE_STATE" > "$OUT/$repo.publish"; } ) >> "$LOGS/$repo.log" 2>&1
+    ok=1; state=""; IFS='|' read -r ok state < "$OUT/$repo.publish" 2>/dev/null || true
+    if [ "$ok" = 0 ]; then
+      printf '%-14s %s\n' "$repo" "$state"
+      summary_line "$repo" 0 "$state"
+    else
+      printf '%-14s publish failed: %s, log: %s\n' "$repo" "${state:-see the log}" "$LOGS/$repo.log"
+      summary_line "$repo" 1 "publish failed: ${state:-see the log}"
+      code=1
+    fi
+  done
+  return $code
+}
+
 # 1h02m03s, 4m05s or 7s
 dur() { local t=$1; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t / 3600)) $((t % 3600 / 60)) $((t % 60));
   elif [ "$t" -ge 60 ]; then printf '%dm%02ds' $((t / 60)) $((t % 60)); else printf '%ds' "$t"; fi; }
@@ -548,6 +688,7 @@ slot_limit() {
   l=$((JOBS - r)); [ "$l" -ge 1 ] || l=1
   echo "$l"
 }
+if [ "$TRADINGVIEW" = 1 ]; then tradingview_run; exit $?; fi
 # one repo, or -p 1: the plain sections, one after another
 if [ "$JOBS" -gt 1 ] && [ ${#EARLY[@]} -gt 1 ]; then # -p 1 falls through to the plain loop below: Stocks, then the brands one by one
   # parallel: each repo in its own background job with prefixed output; the results are read from $OUT afterwards

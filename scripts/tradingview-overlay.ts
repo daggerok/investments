@@ -1,15 +1,20 @@
 /// <reference types="bun" />
 /// <reference types="node" />
 /**
- * The local TradingView data over the published feeds, in the local app only (serve.ts). The workspace tool writes one patch
- * per ticker into `.tradingview/<Repo>/<TICKER>.json` (gitignored); this file merges them into what is served. Pure merge
- * functions, no network, nothing is written and Pages builds never see the folder. `TRADINGVIEW_OVERLAY=0` turns it off.
+ * The local TradingView data over the published feeds. The workspace tool writes one patch per ticker into
+ * `.tradingview/<Repo>/<TICKER>.json` (gitignored). The local app (serve.ts) merges them into what it serves and writes
+ * nothing; `TRADINGVIEW_OVERLAY=0` turns that off and Pages builds never see the folder. `update-data.sh --tradingview
+ * --publish` writes the same merge into `api/<slug>/` of a repo (applyPatches), which the script then commits and pushes.
+ * No network and no git here.
+ *
+ *   bun scripts/tradingview-overlay.ts round <Repo> --since <ISO>            tickers checked by the round started then
+ *   bun scripts/tradingview-overlay.ts apply <Repo> <api/slug> --since <ISO>  writes them, prints `<files> <stamped> <text>`
  *
  * The `holdings` and `history` groups change the paged sheets of a fund: they are compared with the dates of those sheets,
  * never with the date of the index row, so `sheetPatch` filters them before any merge.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 
 export type Source = 'tradingview' | 'yahoo';
 export type GroupName = 'price' | 'nav' | 'dividends' | 'valuation' | 'holdings' | 'history';
@@ -270,7 +275,7 @@ function mergeManifest(manifest: unknown, name: SheetName, group: GroupPatch): u
   const first = String(manifest.pages[0]);
   const pages: string[] = [];
   for (let n = 1; n <= Math.max(1, Math.ceil(total / pageSize)); n += 1) pages.push(first.replace(/\d+\.json$/, `${`00${n}`.slice(-3)}.json`));
-  const out: Row = { ...manifest, pages, totalRows: total, source: 'TradingView (local data)' };
+  const out: Row = { ...manifest, pages, totalRows: total, source: 'TradingView' };
   if ('pageCount' in out) out.pageCount = pages.length;
   if (name === 'holdings' && 'publishedTotalHoldings' in out) out.publishedTotalHoldings = total;
   ['asOf', 'asOfDate'].forEach((key) => { if (typeof out[key] === 'string') out[key] = dayLike(group.asOf, out[key]); });
@@ -382,5 +387,236 @@ export function overlayFor(root: string, file: string): string | null {
   } catch (error) {
     console.warn(`TradingView overlay failed, the published file shows: ${file}: ${(error as Error).message}`);
     return null;
+  }
+}
+
+// --publish: the same merge, written into the feed of a repo
+
+/** `api/<slug>/tradingview.json`: the tickers published from TradingView; the data runs on GitHub skip them for HOLD_MS. */
+export const HOLD_FILE = 'tradingview.json';
+export const HOLD_MS = 60 * 60_000;
+/** The stamps are written with new data, or alone when one is older than this. */
+export const STAMP_EVERY_MS = HOLD_MS / 3;
+
+const pretty = (indent: number, end: string) => (value: unknown): string => JSON.stringify(value, null, indent) + end;
+
+/** One top-level key per line, the entries of the named keys one per line (ranges.json, candles.json, the Stocks index). */
+const lined = (expanded: string[]) => (value: unknown): string => {
+  const lines = Object.entries(value as Row).map(([key, item]) => {
+    const name = `${JSON.stringify(key)}: `;
+    if (expanded.indexOf(key) < 0) return name + JSON.stringify(item);
+    if (Array.isArray(item)) return `${name}[\n${item.map((row) => JSON.stringify(row)).join(',\n')}\n]`;
+    const entries = Object.entries(item as Row).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+    return entries.length ? `${name}{\n${entries.join(',\n')}\n}` : `${name}{}`;
+  });
+  return `{\n${lines.join(',\n')}\n}\n`;
+};
+
+/** meta.json of Stocks: indented by 2, an array of plain values on one line. */
+function inlineArrays(value: unknown): string {
+  const render = (v: unknown, pad: string): string => {
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    const inner = `${pad}  `;
+    if (Array.isArray(v)) {
+      if (v.every((item) => item === null || typeof item !== 'object')) return JSON.stringify(v);
+      return `[\n${v.map((item) => inner + render(item, inner)).join(',\n')}\n${pad}]`;
+    }
+    const lines = Object.entries(v as Row).filter(([, item]) => item !== undefined)
+      .map(([k, item]) => `${inner}${JSON.stringify(k)}: ${render(item, inner)}`);
+    return lines.length ? `{\n${lines.join(',\n')}\n${pad}}` : '{}';
+  };
+  return `${render(value, '')}\n`;
+}
+
+/**
+ * `value` written the way `original` is written. The format is the one that gives `original` back byte for byte, so what a
+ * publish does not change keeps its bytes; a file in an unknown format is an error, never rewritten in another one.
+ */
+export function sameFormat(original: string, value: unknown): string {
+  const parsed = JSON.parse(original) as Row;
+  const expanded = ['companies', 'funds', 'ranges', 'candles'].filter((k) => new RegExp(`^"${k}": [\\[{]$`, 'm').test(original));
+  const formats = [pretty(2, '\n'), pretty(2, ''), pretty(0, '\n'), pretty(0, ''), pretty(1, '\n'), pretty(4, '\n'), inlineArrays, lined(expanded)];
+  const format = formats.find((f) => f(parsed) === original);
+  if (!format) throw new Error('unknown JSON format');
+  return format(value);
+}
+
+interface FeedFile { path: string; text: string | null; data: Row }
+
+const load = (path: string): FeedFile | null => {
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, 'utf8');
+  return { path, text, data: JSON.parse(text) as Row };
+};
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+function writeAtomic(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, text);
+  renameSync(temp, path);
+}
+
+/** Ticker -> ISO time of the publish that last checked it; anything unreadable is empty. */
+export function readStamps(apiDir: string): Record<string, string> {
+  try {
+    const tickers = (JSON.parse(readFileSync(join(apiDir, HOLD_FILE), 'utf8')) as Row).tickers;
+    return isObject(tickers) ? (tickers as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The patches of the round of a repo that started at `since`: the tickers the tool checked in it. */
+export function roundPatches(root: string, repo: string, since: Date): { updated: string; patches: TvPatch[] } {
+  const dir = join(root, PATCH_DIR, repo);
+  let round: Row = {};
+  try { round = JSON.parse(readFileSync(join(dir, '_round.json'), 'utf8')) as Row; } catch { /* no round yet */ }
+  const updated = String(round.updated || '');
+  // the start is given in whole seconds
+  if (!(Date.parse(updated) >= Math.floor(since.getTime() / 1000) * 1000) || !Array.isArray(round.tickers)) return { updated, patches: [] };
+  const patches = (round.tickers as string[]).map((t) => readPatch(join(dir, `${t}.json`))).filter((p): p is TvPatch => p !== null);
+  return { updated, patches };
+}
+
+export interface Applied {
+  /** tickers of the round that the feed lists, changed or not */
+  tickers: string[];
+  /** data files written, without tradingview.json */
+  files: number;
+  changed: Record<string, GroupName[]>;
+  stamped: boolean;
+}
+
+interface SheetFiles { path: string; data: Row }
+
+/** The pages of one sheet with its group, at the paths the merged manifest lists. */
+function sheetFiles(fundDir: string, meta: Row, merged: Row, name: SheetName, group: GroupPatch): SheetFiles[] {
+  const sheet = readSheet(fundDir, meta, name);
+  if (!sheet) return [];
+  const size = Number((meta[name] as Row).pageSize);
+  const pages = (merged[name] as Row).pages as unknown[];
+  const out: SheetFiles[] = [];
+  pages.forEach((page, i) => {
+    const data = mergePage(sheet, name, group, size, i + 1);
+    if (data) out.push({ path: join(fundDir, String(page).replace(/^\.\//, '')), data });
+  });
+  return out;
+}
+
+/**
+ * The patches written into the feed `apiDir` (`<repo>/api/<slug>`): rows of index.json, ranges.json, candles.json and the
+ * meta.json, holdings and history pages of each ticker. Only the patched tickers change and nothing is deleted. A file
+ * whose data is the same is not rewritten; `generatedAt` moves only with something written.
+ */
+export function applyPatches(apiDir: string, patches: TvPatch[], updated: string, now: Date = new Date()): Applied {
+  const result: Applied = { tickers: [], files: 0, changed: {}, stamped: false };
+  const index = load(join(apiDir, 'index.json'));
+  if (!index) throw new Error(`no index.json in ${apiDir}`);
+  const key = Array.isArray(index.data.funds) ? 'funds' : 'companies';
+  const rows = ((index.data[key] as Row[] | undefined) || []).slice();
+  const feeds = (['ranges', 'candles'] as const).map((name) => ({ name, file: load(join(apiDir, `${name}.json`)) }));
+  const writes: [string, string][] = [];
+  const held: string[] = [];
+  let indexChanged = false;
+  patches.forEach((patch) => {
+    const at = rows.findIndex((row) => row.ticker === patch.ticker);
+    if (at < 0 || !/^[A-Z0-9][A-Z0-9.-]*$/.test(patch.ticker)) return;
+    result.tickers.push(patch.ticker);
+    const fundDir = join(apiDir, key, patch.ticker);
+    const meta = load(join(fundDir, 'meta.json'));
+    const fitted = meta ? onDisk(fundDir, meta.data, patch) : { ...patch, groups: { ...patch.groups, holdings: undefined, history: undefined } };
+    const row = rows[at];
+    const changed = GROUPS.filter((name) => {
+      const group = fitted.groups[name];
+      if (!group) return false;
+      const one: TvPatch = { ...fitted, groups: { [name]: group } };
+      if (!same(mergeRow(row, one).row, row)) return true;
+      if (meta) {
+        const next = mergeMeta(meta.data, one);
+        if (!same(next, meta.data)) return true;
+      }
+      return name === 'price' && feeds.some((f) => f.file !== null && !same(mergeByTicker(f.file.data, f.name, [one])[f.name], f.file.data[f.name]));
+    });
+    if (applicable(row, fitted).length) held.push(patch.ticker);
+    if (!changed.length) return;
+    result.changed[patch.ticker] = changed;
+    const merged = mergeRow(row, fitted).row;
+    if (!same(merged, row)) {
+      rows[at] = merged;
+      indexChanged = true;
+    }
+    feeds.forEach((f) => {
+      if (f.file) f.file.data = mergeByTicker(f.file.data, f.name, [fitted], updated);
+    });
+    if (!meta) return;
+    const next = mergeMeta(meta.data, fitted);
+    if (!same(next, meta.data)) writes.push([meta.path, sameFormat(meta.text as string, next)]);
+    (['holdings', 'history'] as const).forEach((name) => {
+      const group = fitted.groups[name];
+      if (!group) return;
+      sheetFiles(fundDir, meta.data, next, name, group).forEach((page) => {
+        const old = load(page.path);
+        if (old && same(old.data, page.data)) return;
+        // a page the sheet did not have yet is written like its first one
+        const like = old || load(join(dirname(page.path), '001.json'));
+        writes.push([page.path, like ? sameFormat(like.text as string, page.data) : `${JSON.stringify(page.data, null, 2)}\n`]);
+      });
+    });
+  });
+  feeds.forEach((f) => {
+    if (!f.file) return;
+    const before = JSON.parse(f.file.text as string) as Row;
+    if (!same(f.file.data[f.name], before[f.name])) writes.push([f.file.path, sameFormat(f.file.text as string, f.file.data)]);
+  });
+  result.files = writes.length + (indexChanged ? 1 : 0);
+
+  const stamps = readStamps(apiDir);
+  const age = (ticker: string): number => now.getTime() - Date.parse(stamps[ticker] || '');
+  result.stamped = held.length > 0 && (result.files > 0 || held.some((t) => !(age(t) < STAMP_EVERY_MS)));
+  if (result.files > 0 || result.stamped) {
+    const data = { ...index.data, generatedAt: later(index.data.generatedAt, updated), [key]: rows };
+    writes.push([index.path, sameFormat(index.text as string, data)]);
+  }
+  if (result.stamped) {
+    const next: Record<string, string> = {};
+    Object.keys(stamps).concat(held).sort().forEach((t) => {
+      if (held.indexOf(t) >= 0) next[t] = now.toISOString();
+      else if (age(t) < HOLD_MS) next[t] = stamps[t];
+    });
+    writes.push([join(apiDir, HOLD_FILE), `${JSON.stringify({ version: 1, tickers: next }, null, 2)}\n`]);
+  }
+  writes.forEach(([path, text]) => writeAtomic(path, text));
+  return result;
+}
+
+/** `changed SCHD (price, nav), SCHX (price); unchanged 32` */
+export function appliedLine(done: Applied): string {
+  const names = Object.keys(done.changed).map((t) => `${t} (${done.changed[t].join(', ')})`);
+  const unchanged = done.tickers.length - names.length;
+  return `${names.length ? names.join(', ') : 'no data change'}; unchanged ${unchanged}`;
+}
+
+if (require.main === module) {
+  const [command, repo, feed] = process.argv.slice(2);
+  const at = process.argv.indexOf('--since');
+  const since = new Date(at > 0 ? process.argv[at + 1] : NaN);
+  const root = join(__dirname, '..');
+  const usage = 'usage: tradingview-overlay.ts round <Repo> --since <ISO> | apply <Repo> <api/slug> --since <ISO>';
+  if (!repo || Number.isNaN(since.getTime()) || (command !== 'round' && (command !== 'apply' || !/^api\/[A-Za-z0-9._-]+$/.test(feed || '')))) {
+    console.error(usage);
+    process.exit(2);
+  }
+  try {
+    const round = roundPatches(root, repo, since);
+    if (command === 'round') console.log(round.patches.length);
+    else {
+      const done = applyPatches(join(root, repo, feed), round.patches, round.updated);
+      console.log(`${done.files} ${done.stamped ? 1 : 0} ${appliedLine(done)}`);
+    }
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(1);
   }
 }

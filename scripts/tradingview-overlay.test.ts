@@ -1,10 +1,10 @@
 /// <reference types="bun" />
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeByTicker, mergeIndex, mergeMeta, mergeSheetRows, overlayFor, sheetPatch, type Sheet, type TvPatch } from './tradingview-overlay';
+import { applyPatches, mergeByTicker, mergeIndex, mergeMeta, mergeSheetRows, overlayFor, sheetPatch, type Sheet, type TvPatch } from './tradingview-overlay';
 
 const row = (ticker: string) => ({ ticker, asOfDate: 'Dec 23 2026', nav: '$10.00', navValue: 10, closePrice: '$10.00', closePriceValue: 10, metrics: { range52wAsOf: '2026-12-23', week52High: 11 } });
 const index = () => ({ generatedAt: '2026-12-24T07:00:00Z', funds: [row('AAA'), row('BBB')] });
@@ -113,7 +113,7 @@ describe('tradingview overlay: holdings and history sheets', () => {
       writeFileSync(join(root, '.tradingview', 'Demo', 'AAA.json'), JSON.stringify(tv()));
       const read = (...parts: string[]) => JSON.parse(overlayFor(root, join(fund, ...parts)) || 'null');
       const served = read('meta.json');
-      expect(served.holdings).toEqual({ pages: ['holdings/001.json', 'holdings/002.json'], pageSize: 2, totalRows: 3, asOfDate: '2026-12-23', source: 'TradingView (local data)' });
+      expect(served.holdings).toEqual({ pages: ['holdings/001.json', 'holdings/002.json'], pageSize: 2, totalRows: 3, asOfDate: '2026-12-23', source: 'TradingView' });
       expect(served.history.pages).toEqual(['history/001.json', 'history/002.json']);
       expect(served.history.totalRows).toBe(4);
       expect(read('history', '001.json').rows).toEqual([day('2026-12-23'), day('2026-12-22')]);
@@ -125,6 +125,56 @@ describe('tradingview overlay: holdings and history sheets', () => {
       expect(JSON.parse(overlayFor(root, index)!).funds[0]).toEqual({ ticker: 'AAA', holdings: 3, history: 4 });
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('tradingview overlay: publish writes the feed', () => {
+  // the formats the feeds use: an indented index and meta, ranges with one symbol per line
+  const feed = () => {
+    const api = mkdtempSync(join(tmpdir(), 'tv-publish-'));
+    const put = (path: string, text: string) => { mkdirSync(join(api, path, '..'), { recursive: true }); writeFileSync(join(api, path), text); };
+    put('index.json', `${JSON.stringify(index(), null, 2)}\n`);
+    put('ranges.json', '{\n"generatedAt": "2026-12-24T07:00:00Z",\n"ranges": {\n"AAA": {"asOf":"2026-12-23"},\n"BBB": {"asOf":"2026-12-23"}\n}\n}\n');
+    ['AAA', 'BBB'].forEach((t) => put(`funds/${t}/meta.json`, `${JSON.stringify({ ticker: t, asOfDate: 'Dec 23 2026', nav: { display: '$10.00', value: 10 } }, null, 2)}\n`));
+    return { api, text: (path: string) => readFileSync(join(api, path), 'utf8') };
+  };
+  const newDay = (): TvPatch => {
+    const tv = patch('2026-12-24');
+    tv.groups.price!.ranges = { asOf: '2026-12-24' };
+    return tv;
+  };
+  const now = new Date('2026-12-24T22:00:00Z');
+
+  test('only the patched ticker changes; a second publish writes nothing', () => {
+    const { api, text } = feed();
+    try {
+      const other = [text('funds/BBB/meta.json'), text('index.json').split('"BBB"')[1]];
+      const done = applyPatches(api, [newDay()], '2026-12-24T22:00:00Z', now);
+      expect(done).toEqual({ tickers: ['AAA'], files: 2, changed: { AAA: ['price'] }, stamped: true });
+      expect([text('funds/BBB/meta.json'), text('index.json').split('"BBB"')[1]]).toEqual(other);
+      expect(text('ranges.json')).toBe('{\n"generatedAt": "2026-12-24T22:00:00Z",\n"ranges": {\n"AAA": {"asOf":"2026-12-24"},\n"BBB": {"asOf":"2026-12-23"}\n}\n}\n');
+      expect(JSON.parse(text('tradingview.json'))).toEqual({ version: 1, tickers: { AAA: now.toISOString() } });
+      const after = text('index.json');
+      expect(applyPatches(api, [newDay()], '2026-12-24T22:10:00Z', new Date('2026-12-24T22:10:00Z'))).toMatchObject({ files: 0, stamped: false });
+      expect(text('index.json')).toBe(after);
+      // a stamp older than 20 minutes is renewed, with the generatedAt the Stocks restore compares
+      expect(applyPatches(api, [newDay()], '2026-12-24T22:30:00Z', new Date('2026-12-24T22:30:00Z'))).toMatchObject({ files: 0, stamped: true });
+      expect(JSON.parse(text('index.json')).generatedAt).toBe('2026-12-24T22:30:00Z');
+    } finally {
+      rmSync(api, { recursive: true, force: true });
+    }
+  });
+
+  test('a patch older than the published data writes and stamps nothing', () => {
+    const { api, text } = feed();
+    try {
+      const before = text('index.json');
+      expect(applyPatches(api, [patch('2026-12-22')], '2026-12-24T22:00:00Z', now)).toEqual({ tickers: ['AAA'], files: 0, changed: {}, stamped: false });
+      expect(text('index.json')).toBe(before);
+      expect(existsSync(join(api, 'tradingview.json'))).toBe(false);
+    } finally {
+      rmSync(api, { recursive: true, force: true });
     }
   });
 });

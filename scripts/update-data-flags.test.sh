@@ -236,5 +236,50 @@ is "CI=1 --tradingview: exit 1" "$code" 1
 is "CI=1 --tradingview: the tool did not run" "$(cat "$CALLS")" ""
 is "CI=1 --tradingview: nothing written" "$([ -e "$INV/logs" ] && echo written || echo no)" no
 
+# --publish: only with --tradingview; the round of the stand-in tool is written into the feed, committed and pushed
+: > "$CALLS"; rm -rf "$INV/logs"
+before="$(for r in Shared Plain Stocks; do git -C "$INV/$r" rev-parse HEAD; git -C "$INV/$r" status --short; done)"
+out="$(run --publish Plain)"; code=$?
+is "--publish without --tradingview: exit 2" "$code" 2
+has "--publish without --tradingview: the message" "$out" 'publish works with --tradingview only'
+out="$(run --tradingview --publish -l 1 Plain)"; code=$?
+is "--publish with -l: exit 2" "$code" 2
+out="$(run --tradingview --publish --no-push Plain)"; code=$?
+is "--publish with --no-push: exit 2" "$code" 2
+out="$(run --publish --watch Plain)"; code=$?
+is "--publish --watch without --tradingview: stops at once, exit 2" "$code" 2
+out="$(CI=1 run --tradingview --publish Plain)"; code=$?
+is "CI=1 --tradingview --publish: exit 1" "$code" 1
+is "a refused --publish: no tool, no updater" "$(cat "$CALLS")" ""
+is "a refused --publish: no file" "$([ -e "$INV/logs" ] && echo written || echo no)" no
+is "a refused --publish: no repo changed" "$(for r in Shared Plain Stocks; do git -C "$INV/$r" rev-parse HEAD; git -C "$INV/$r" status --short; done)" "$before"
+
+repo Pub "          bun ./scripts/data-commit.ts api/pub" "$(updater api/pub)"
+printf '%s\n' "import { execSync } from 'node:child_process';" \
+  "const git = (c: string) => execSync('git ' + c, { cwd: __dirname + '/..' }).toString();" \
+  "if (git('status --porcelain api/pub').trim()) { git('add api/pub'); git('commit -qm \"chore(data): update data\"'); git('push -q origin main'); console.log('committed'); }" \
+  "else console.log('no data change');" > "$TMP/seed/Pub/scripts/data-commit.ts"
+( cd "$TMP/seed/Pub" && mkdir -p api/pub && printf '%s\n' '{"generatedAt":"2026-01-01T00:00:00Z","funds":[{"ticker":"AAA","asOfDate":"2026-01-01","navValue":1},{"ticker":"BBB","asOfDate":"2026-01-01","navValue":1}]}' > api/pub/index.json \
+  && bun install --silent >/dev/null 2>&1; git add -A && git commit -q -m "chore(data): feed" && git push -q origin main ) || { echo "fixture failed: Pub"; exit 2; }
+git -C "$INV/Pub" pull -q
+cp "$(dirname "$SH")/tradingview-overlay.ts" "$INV/scripts/"
+printf '%s\n' "import { mkdirSync, writeFileSync } from 'node:fs';" \
+  "const dir = __dirname + '/../../investments/.tradingview/Pub';" "mkdirSync(dir, { recursive: true });" "const at = new Date().toISOString();" \
+  "writeFileSync(dir + '/AAA.json', JSON.stringify({ schemaVersion: 1, repo: 'Pub', ticker: 'AAA', updated: at, tvSymbol: 'AMEX:AAA', groups: { nav: { source: 'tradingview', asOf: '2026-01-02', row: { navValue: 2, asOfDate: '2026-01-02' } } } }));" \
+  "writeFileSync(dir + '/_round.json', JSON.stringify({ updated: at, tickers: ['AAA'] }));" > "$TMP/scripts/tradingview/update.ts"
+commits() { git -C "$TMP/remotes/Pub.git" rev-list --count main; }
+n="$(commits)"
+out="$(run --tradingview --publish Pub)"; code=$?
+is "--publish: exit 0" "$code" 0
+has "--publish: one line names the ticker, the group and the commit" "$out" '^Pub +published  AAA \(nav\); unchanged 0; commit [0-9a-f]+$'
+is "--publish: one commit pushed" "$(( $(commits) - n ))" 1
+has "--publish: the other row is as it was" "$(git -C "$TMP/remotes/Pub.git" show main:api/pub/index.json)" '"ticker":"BBB","asOfDate":"2026-01-01","navValue":1\}'
+has "--publish: the stamp of the ticker" "$(git -C "$TMP/remotes/Pub.git" show main:api/pub/tradingview.json)" '"AAA": "20'
+n="$(commits)"
+out="$(run --tradingview --publish Pub)"; code=$?
+is "a second --publish: exit 0" "$code" 0
+has "a second --publish: nothing committed" "$out" '^Pub +unchanged  no data change; unchanged 1; nothing committed$'
+is "a second --publish: no commit" "$(( $(commits) - n ))" 0
+
 echo "$N checks, $FAILS failed"
 [ "$FAILS" -eq 0 ]
