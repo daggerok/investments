@@ -26,6 +26,9 @@
 # environment variable (UPDATE_DATA_LIMIT, UPDATE_DATA_PARALLEL, UPDATE_DATA_LIST=1, UPDATE_DATA_NO_PUSH=1); a flag beats it.
 # Every run saves its output in logs/update-data/<date>_<time>/: <repo>.log per repo and summary.log (logs/ is
 # gitignored, the last 30 runs are kept), so a failed repo can be read afterwards; the summary names each log.
+# --tradingview (env UPDATE_DATA_TRADINGVIEW=1) is local only: instead of the updaters the workspace tool
+# ../scripts/tradingview/update.ts writes TradingView patches into investments/.tradingview/ for the local app; no git, nothing
+# published, refused in CI. TICKERS="SCHD SPY" limits it to these tickers, -l N to the first N funds per repo.
 # The same file is ETFs/scripts/update-data.sh (ETFs hub) and scripts/update-data.sh (investments): change both together.
 
 set -uo pipefail
@@ -62,6 +65,9 @@ Options (a flag beats its environment variable, which beats the default):
                             repo wrote is discarded after its run (Stocks: its feed is not in git, it stays local)
                             Also -lN, --limit=N
                               ./scripts/update-data.sh -l 3 Stocks,AAM
+  --tradingview             local app only (env UPDATE_DATA_TRADINGVIEW=1): prices, NAV, AUM and dividends of the ETF brands from
+                            your TradingView session into investments/.tradingview/, shown by investments/scripts/serve.ts;
+                            no updater, git or publish. TICKERS="SCHD SPY" limits it to these tickers
   -p N, --parallel N        update up to N repos at the same time (default 3), Stocks included (env UPDATE_DATA_PARALLEL)
                             -p 3 starts Stocks and 2 ETF brands; each output line then starts with [<repo>]; -p 1
                             updates one after another in plain sections (Stocks first), like a single repo does
@@ -136,11 +142,13 @@ PUSH=1; [ "${UPDATE_DATA_NO_PUSH:-0}" != 1 ] || PUSH=0
 LIST_ONLY=0; [ "${UPDATE_DATA_LIST:-0}" != 1 ] || LIST_ONLY=1
 LIMIT="${UPDATE_DATA_LIMIT:-}"; LIMIT_FLAG=UPDATE_DATA_LIMIT
 JOBS="${UPDATE_DATA_PARALLEL:-3}"; JOBS_FLAG=UPDATE_DATA_PARALLEL
+TRADINGVIEW=0; [ "${UPDATE_DATA_TRADINGVIEW:-0}" != 1 ] || TRADINGVIEW=1
 SELECTED=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-push) PUSH=0 ;;
     --list) LIST_ONLY=1 ;;
+    --tradingview) TRADINGVIEW=1 ;;
     -l|--limit) LIMIT="${2:-}"; LIMIT_FLAG=-l; positive -l "$LIMIT"; shift ;;
     --limit=*) LIMIT="${1#*=}"; LIMIT_FLAG=-l; positive -l "$LIMIT" ;;
     -l?*) LIMIT="${1#-l}"; LIMIT_FLAG=-l; positive -l "$LIMIT" ;;
@@ -206,6 +214,16 @@ if [ "$LIST_ONLY" = 1 ]; then
   echo "${#LIST[@]} repo(s) would be updated, up to $JOBS at a time."
   if [ -n "$LIMIT" ]; then echo "limit: $LIMIT per repo (for tests, nothing committed), parallel: $JOBS"; else echo "limit: none, parallel: $JOBS"; fi
   exit 0
+fi
+
+# TradingView: the workspace tool instead of the updaters; no git, no SEC contact
+if [ "$TRADINGVIEW" = 1 ]; then
+  [ -z "${CI:-}${GITHUB_ACTIONS:-}" ] || { echo "update-data.sh: --tradingview is local only, it does not run in CI" >&2; exit 1; }
+  [ -f ../scripts/tradingview/update.ts ] || die "--tradingview needs the workspace scripts/tradingview folder"
+  LOGS="logs/update-data/$(date '+%Y-%m-%d_%H%M%S')"
+  mkdir -p "$LOGS" || die "cannot create $LOGS"
+  ls -1 logs/update-data | sort -r | tail -n +31 | while read -r old; do rm -rf "logs/update-data/$old"; done
+  exec bun ../scripts/tradingview/update.ts --logs "$LOGS" "${LIST[@]}"
 fi
 
 # the SEC contact (2026-12-09), never in a repo file: every updater takes SEC_UA from the environment, else the one line of

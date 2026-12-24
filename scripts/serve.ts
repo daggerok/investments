@@ -13,11 +13,14 @@
  * An app that is not cloned or not built is redirected to its GitHub Pages site; a missing brand or Stocks feed
  * is a 404, which the apps already answer by falling back to GitHub Pages.
  *
+ * Local TradingView data (`.tradingview/`, tradingview-overlay.ts) is merged into the feeds when there is any.
+ *
  * Usage: bun scripts/serve.ts [--watch]     PORT=1234 by default
  *   --watch rebuilds the shell, ETFs and Stocks with `parcel watch` on every change (reload the page to see it)
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { overlayFor } from './tradingview-overlay';
 
 export const APP_REPOS = ['ETFs', 'Stocks'];
 const GITHUB_PAGES_ORIGIN = 'https://daggerok.github.io/';
@@ -109,7 +112,11 @@ if (import.meta.main) {
       const url = new URL(request.url);
       const found = resolveRequest(root, url.pathname, url.search);
       if (found && 'redirect' in found) return Response.redirect(found.redirect, 302);
-      if (found) return new Response(Bun.file(found.file), { headers: { 'Cache-Control': 'no-cache' } });
+      if (found) {
+        const overlay = overlayFor(root, found.file);
+        if (overlay !== null) return new Response(overlay, { headers: { 'Cache-Control': 'no-cache', 'Content-Type': 'application/json' } });
+        return new Response(Bun.file(found.file), { headers: { 'Cache-Control': 'no-cache' } });
+      }
       return new Response('Not found', { status: 404 });
     },
   });

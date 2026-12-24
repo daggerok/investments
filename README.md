@@ -49,6 +49,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 - `install.sh` clones the ETFs hub, Stocks and the 29 brands, and installs bun when missing
 - `update.sh` fast-forwards `main` of every cloned repo
 - `update-data.sh` refreshes the data of Stocks and the brands, commits and pushes it, with a log per run; every line starts with the repo column and the progress lines keep aligned columns (repo, `[ n/N ]`, ticker, status, details); `-l N` is a test run (at most N funds or stocks per repo, nothing committed or published, the data discarded), `-p N` repos at once, `--list` only lists; each flag has an env var (`UPDATE_DATA_LIMIT`, `UPDATE_DATA_PARALLEL`, `UPDATE_DATA_LIST=1`, `UPDATE_DATA_NO_PUSH=1`); `--watch` runs again after each run until Ctrl-C and `--interval=N` sets N minutes between runs (default 0, 30 s after a failed run; env `UPDATE_DATA_WATCH=1`, `UPDATE_DATA_INTERVAL=N`)
+- `update-data.sh --tradingview` (local only, needs the private workspace scripts and your TradingView session) loads prices, NAV, AUM and dividend figures of the ETF brands into the gitignored `.tradingview/`; the local app shows them over the published data wherever they are as fresh or fresher (`TRADINGVIEW_OVERLAY=0` turns it off); nothing is committed or published
 - `clean.sh` removes cloned repos, never one with unsaved work
 - `sec-ua.sh` copies the SEC contact into the secret of every repo that needs it
 - `build-apps.sh` builds the apps for the local server
@@ -86,6 +87,7 @@ ETFs and Stocks in one app, one tab per tool, live at <https://daggerok.github.i
 - `install.sh` клонирует хаб ETFs, Stocks и 29 брендов и ставит bun, если его нет
 - `update.sh` подтягивает `main` каждого клонированного репозитория
 - `update-data.sh` обновляет данные Stocks и брендов, коммитит и пушит их, с логом на каждый запуск; каждая строка начинается с колонки репо, строки прогресса идут ровными колонками (репо, `[ n/N ]`, тикер, статус, подробности); `-l N` - тестовый запуск (не больше N фондов или акций на репо, ничего не коммитится и не публикуется, данные удаляются), `-p N` - репо одновременно, `--list` - только список; у каждого флага есть переменная окружения (`UPDATE_DATA_LIMIT`, `UPDATE_DATA_PARALLEL`, `UPDATE_DATA_LIST=1`, `UPDATE_DATA_NO_PUSH=1`); `--watch` повторяет запуск до Ctrl-C, а `--interval=N` задаёт паузу в N минут между запусками (по умолчанию 0, после неудачного 30 с; env `UPDATE_DATA_WATCH=1`, `UPDATE_DATA_INTERVAL=N`)
+- `update-data.sh --tradingview` (только локально, нужны скрипты приватного workspace и ваша сессия TradingView) загружает цены, NAV, AUM и дивидендные показатели брендов ETF в игнорируемую git папку `.tradingview/`; локальное приложение показывает их поверх опубликованных данных там, где они не старее (`TRADINGVIEW_OVERLAY=0` выключает это); ничего не коммитится и не публикуется
 - `clean.sh` удаляет клонированные репозитории, но не тот, где есть несохраненная работа
 - `sec-ua.sh` копирует контакт для SEC в секрет каждого нужного репозитория
 - `build-apps.sh` собирает приложения для локального сервера

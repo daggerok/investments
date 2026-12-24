@@ -17,7 +17,8 @@ command -v bun >/dev/null 2>&1 || { echo "bun is required"; exit 2; }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=Demo GIT_AUTHOR_EMAIL=demo@example.com GIT_COMMITTER_NAME=Demo GIT_COMMITTER_EMAIL=demo@example.com
 # the flags under test come only from the command lines below
-unset UPDATE_DATA_LIMIT UPDATE_DATA_PARALLEL UPDATE_DATA_LIST UPDATE_DATA_NO_PUSH UPDATE_DATA_WATCH UPDATE_DATA_INTERVAL UPDATE_DATA_RESERVED_FILE MAX_FETCHES
+unset UPDATE_DATA_LIMIT UPDATE_DATA_PARALLEL UPDATE_DATA_LIST UPDATE_DATA_NO_PUSH UPDATE_DATA_WATCH UPDATE_DATA_INTERVAL UPDATE_DATA_RESERVED_FILE MAX_FETCHES \
+  UPDATE_DATA_TRADINGVIEW TICKERS CI GITHUB_ACTIONS
 export SEC_UA="Demo demo@example.com"
 
 TMP="$(mktemp -d "${TEST_TMP:-${TMPDIR:-/tmp}}/update-data-flags.XXXXXX")" || exit 2
@@ -211,6 +212,29 @@ kill -KILL -- "-$pid" 2>/dev/null
 is "Ctrl-C mid run: exit 0" "$code" 0
 is "Ctrl-C mid run: returns at once" "$((took < 30))" 1
 has "Ctrl-C mid run: says stopped" "$(sed -E 's/^investments( |$)//' "$TMP/watch.log")" '^watch: stopped$'
+
+# --tradingview: the workspace tool (a stand-in here) gets the log folder and the repos; no updater, no git; refused in CI
+: > "$CALLS"
+out="$(run --tradingview Plain)"; code=$?
+is "--tradingview without the workspace tool: exit 2" "$code" 2
+has "--tradingview without the workspace tool: the message" "$out" 'needs the workspace scripts/tradingview folder'
+mkdir -p "$TMP/scripts/tradingview"
+printf '%s\n' "import { appendFileSync } from 'node:fs';" \
+  "appendFileSync(process.env.FAKE_CALLS!, 'tradingview ' + process.argv.slice(2).join(' ') + '\\n');" > "$TMP/scripts/tradingview/update.ts"
+before="$(for r in Shared Plain Stocks; do git -C "$INV/$r" rev-parse HEAD; git -C "$INV/$r" status --short; done)"
+out="$(run --tradingview Plain Stocks)"; code=$?
+is "--tradingview: exit 0" "$code" 0
+has "--tradingview: the tool gets the log folder and the repos" "$(cat "$CALLS")" '^tradingview --logs logs/update-data/[0-9_-]+ Plain Stocks$'
+hasnot "--tradingview: no updater ran" "$(cat "$CALLS")" '\(run\)'
+is "--tradingview: no repo changed" "$(for r in Shared Plain Stocks; do git -C "$INV/$r" rev-parse HEAD; git -C "$INV/$r" status --short; done)" "$before"
+: > "$CALLS"
+UPDATE_DATA_TRADINGVIEW=1 run Plain > /dev/null
+has "UPDATE_DATA_TRADINGVIEW=1 == --tradingview" "$(cat "$CALLS")" '^tradingview --logs .* Plain$'
+: > "$CALLS"; rm -rf "$INV/logs"
+out="$(CI=1 run --tradingview Plain)"; code=$?
+is "CI=1 --tradingview: exit 1" "$code" 1
+is "CI=1 --tradingview: the tool did not run" "$(cat "$CALLS")" ""
+is "CI=1 --tradingview: nothing written" "$([ -e "$INV/logs" ] && echo written || echo no)" no
 
 echo "$N checks, $FAILS failed"
 [ "$FAILS" -eq 0 ]
