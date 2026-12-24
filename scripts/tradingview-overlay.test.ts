@@ -33,6 +33,13 @@ describe('tradingview overlay', () => {
     expect(mergeMeta(meta, patch('2026-12-24')).marketPrice).toEqual({ display: '$12.00', value: 12, asOfDate: 'Dec 24 2026' });
   });
 
+  test('a Stocks meta.json takes the price and meta.market, other market fields stay', () => {
+    const meta = { ticker: 'AAA', price: 10, asOfDate: '2026-12-23', market: { price: 10, returns: { perf1d: 1, siAnn: 7 }, annualDps: [1] } };
+    const tv = patch('2026-12-24');
+    tv.groups.price = { source: 'tradingview', asOf: '2026-12-24', row: { price: 12, asOfDate: '2026-12-24' }, market: { price: 12, returns: { perf1d: 2 } } };
+    expect(mergeMeta(meta, tv)).toEqual({ ticker: 'AAA', price: 12, asOfDate: '2026-12-24', market: { price: 12, returns: { perf1d: 2, siAnn: 7 }, annualDps: [1] } });
+  });
+
   test('serves the merged index; a broken patch file leaves the published row and warns once', () => {
     const root = mkdtempSync(join(tmpdir(), 'tv-overlay-'));
     const warn = console.warn;
