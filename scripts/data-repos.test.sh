@@ -95,7 +95,7 @@ if want update; then
   squash_remote stocks-scores
   out="$(cd / && bash "$INV/scripts/update.sh" -p 1 stocks-scores 2>&1)"; code=$?
   is "update.sh, remote squashed its data commits: exit 0" "$code" 0
-  has "update.sh, remote squashed: the squash is followed" "$out" '^origin/main was rewritten by a data squash .*: following it with git reset --hard origin/main$'
+  has "update.sh, remote squashed: the squash is followed" "$out" '^origin/main was rewritten by a data squash .*: following it with git reset --keep origin/main$'
   is "update.sh, remote squashed: at the tip of the remote" "$(git -C "$INV/stocks-scores" rev-parse HEAD)" "$(tip stocks-scores)"
 fi
 

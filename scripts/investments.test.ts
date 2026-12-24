@@ -50,6 +50,12 @@ describe('scripts', () => {
     expect(run.stdout + run.stderr).toMatch(/\n\d+ checks, 0 failed\n/);
     expect(run.status).toBe(0);
   }, 300000);
+
+  test('local work: update-data.sh, update.sh and clean.sh never publish, lose or break it', () => {
+    const run = spawnSync('bash', [join(__dirname, 'local-work.test.sh')], { encoding: 'utf8' });
+    expect(run.stdout + run.stderr).toMatch(/\n\d+ checks, 0 failed\n/);
+    expect(run.status).toBe(0);
+  }, 300000);
 });
 
 describe('serve.ts resolveRequest', () => {
