@@ -66,6 +66,9 @@ Options (a flag beats its environment variable, which beats the default):
                             Also -pN, --parallel=N
                             Keep N small (3-4): the repos share the SEC and Yahoo rate limits of your IP
                               ./scripts/update-data.sh -p 4
+  --watch                   watch mode: run again after each run ends, until Ctrl-C (env UPDATE_DATA_WATCH=1)
+  --interval=N              with --watch only: N minutes of pause after each run ends (env UPDATE_DATA_INTERVAL=N)
+                            default 0: the next run starts at once, 30 s after a failed one
   -h, --help                show this help
 
 Update controls are environment variables passed to every repo's ./scripts/update-data.ts, e.g.
@@ -79,6 +82,50 @@ USAGE
 die() { echo "update-data.sh: $*" >&2; exit 2; }
 # a wrong number: the same line as every update-data script prints (plan update-data-flags, Contract)
 positive() { [[ "$2" =~ ^[1-9][0-9]*$ ]] || { echo "update-data: $1 needs a positive number, got '$2'" >&2; exit 2; }; }
+
+# watch mode: run this same script again and again with the other arguments, one run after the other (never two at
+# once), until Ctrl-C. --interval=N (env UPDATE_DATA_INTERVAL) is the pause after a run in minutes, default 0; with 0 a
+# failed run is followed after 30 s. The same flags as gex `data:run` and the workspace update-data.sh
+WATCH="${UPDATE_DATA_WATCH:-0}"
+INTERVAL="${UPDATE_DATA_INTERVAL:-}"
+CHILD=()
+for arg in "$@"; do
+  case "$arg" in
+    --watch) WATCH=1 ;;
+    --watch=*) die "--watch takes no value; the pause is --interval=N (minutes)" ;;
+    --interval | --interval=*) INTERVAL="${arg#--interval}"; INTERVAL="${INTERVAL#=}"
+      [ -n "$INTERVAL" ] || die "--interval=N needs a whole number of minutes, got ''" ;;
+    *) CHILD+=("$arg") ;;
+  esac
+done
+[[ "$WATCH" =~ ^[01]?$ ]] || die "UPDATE_DATA_WATCH takes 1; the pause is UPDATE_DATA_INTERVAL=N (minutes)"
+if [ -n "$INTERVAL" ]; then
+  [[ "$INTERVAL" =~ ^(0|[1-9][0-9]*)$ ]] || die "--interval=N needs a whole number of minutes, got '$INTERVAL'"
+  [ "$WATCH" = 1 ] || die "--interval=N works with --watch only"
+fi
+if [ "$WATCH" = 1 ]; then
+  INTERVAL="${INTERVAL:-0}"
+  SELF="$PWD/scripts/update-data.sh"
+  trap 'echo; echo "watch: stopped"; exit 0' INT TERM
+  n=0
+  while :; do
+    n=$((n + 1))
+    echo "watch: run $n starts at $(date '+%Y-%m-%d %H:%M:%S')"
+    UPDATE_DATA_WATCH='' UPDATE_DATA_INTERVAL='' "$SELF" ${CHILD[@]+"${CHILD[@]}"}; code=$?
+    if [ "$INTERVAL" -gt 0 ]; then
+      next=$(( $(date +%s) + INTERVAL * 60 ))
+      at="$(date -r "$next" '+%H:%M:%S' 2>/dev/null || date -d "@$next" '+%H:%M:%S' 2>/dev/null)"
+      echo "watch: run $n ended with exit $code; next run in $INTERVAL min at $at (Ctrl-C stops)"
+      sleep $((INTERVAL * 60)) & wait $!
+    elif [ "$code" -eq 0 ]; then
+      echo "watch: run $n ended with exit 0; next run starts now (Ctrl-C stops)"
+    else
+      # a pause, so a broken network or a rate limit does not spin a hot loop
+      echo "watch: run $n ended with exit $code; next run in 30 s (Ctrl-C stops)"
+      sleep 30 & wait $!
+    fi
+  done
+fi
 
 # every flag has an environment variable; a flag given below beats it
 PUSH=1; [ "${UPDATE_DATA_NO_PUSH:-0}" != 1 ] || PUSH=0
