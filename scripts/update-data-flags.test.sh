@@ -57,6 +57,7 @@ updater() { # $1: the feed folder
   printf '%s\n' "import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';" \
     "appendFileSync(process.env.FAKE_CALLS!, \`\${process.cwd().split('/').pop()} \${process.argv.slice(2).join(' ') || '(run)'} MAX_FETCHES=\${process.env.MAX_FETCHES ?? ''}\\n\`);" \
     "// '--prune' is supported, like the Stocks updater" \
+    "if (process.env.FAKE_SLEEP) await Bun.sleep(Number(process.env.FAKE_SLEEP));" \
     "if (process.argv.length === 2) { mkdirSync('$1', { recursive: true }); writeFileSync('$1/data.json', String(Date.now())); writeFileSync('$1/new-' + Date.now() + '.json', '1'); }"
 }
 repo Shared "          bun ./scripts/data-commit.ts api/shared" "$(updater api/shared)"
@@ -180,6 +181,36 @@ is "watch, failed run: pauses 30 s" "$(head -1 "$WATCH_SLEEPS")" "sleep 30"
 out="$(watch_run --list --watch --interval=5)"
 has "watch --interval=5: names the time" "$out" '^watch: run 1 ended with exit 0; next run in 5 min at [0-9:]{8} \(Ctrl-C stops\)$'
 is "watch --interval=5: pauses 5 minutes" "$(head -1 "$WATCH_SLEEPS")" "sleep 300"
+
+# Ctrl-C during the pause: the signal reaches the whole group, the last line must still get out and the exit is 0
+: > "$TMP/watch.log"
+set -m
+( cd / && exec bash "$INV/scripts/update-data.sh" --list --watch --interval=5 > "$TMP/watch.log" 2>&1 < /dev/null ) &
+pid=$!
+set +m
+for ((i = 0; i < 300; i++)); do ! grep -q 'next run in 5 min' "$TMP/watch.log" || break; sleep 0.1; done
+stopped_at=$SECONDS
+kill -INT -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null; code=$?
+took=$((SECONDS - stopped_at))
+is "Ctrl-C under --watch: exit 0" "$code" 0
+is "Ctrl-C under --watch: does not wait for the end of the pause" "$((took < 30))" 1
+has "Ctrl-C under --watch: says stopped" "$(sed -E 's/^investments( |$)//' "$TMP/watch.log")" '^watch: stopped$'
+
+# Ctrl-C in the middle of a run, the updaters still busy
+: > "$TMP/watch.log"; : > "$CALLS"
+set -m
+( cd / && FAKE_SLEEP=60000 exec bash "$INV/scripts/update-data.sh" --no-push --watch > "$TMP/watch.log" 2>&1 < /dev/null ) &
+pid=$!
+set +m
+for ((i = 0; i < 600; i++)); do [ ! -s "$CALLS" ] || break; sleep 0.1; done
+is "Ctrl-C mid run: an updater was running" "$([ -s "$CALLS" ] && echo yes)" yes
+stopped_at=$SECONDS
+kill -INT -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null; code=$?
+took=$((SECONDS - stopped_at))
+kill -KILL -- "-$pid" 2>/dev/null
+is "Ctrl-C mid run: exit 0" "$code" 0
+is "Ctrl-C mid run: returns at once" "$((took < 30))" 1
+has "Ctrl-C mid run: says stopped" "$(sed -E 's/^investments( |$)//' "$TMP/watch.log")" '^watch: stopped$'
 
 echo "$N checks, $FAILS failed"
 [ "$FAILS" -eq 0 ]

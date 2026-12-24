@@ -36,7 +36,9 @@ cd "$(dirname "$0")/.." || exit 1
 # ETFs `ETFs         ...`. A repo's own script (Stocks, a brand) prints no such column. Width 11 = "investments", then one
 # space, no brackets (owner 2026-12-15, etf-std OUTPUT.md "Line tags and columns").
 HUB_NAME="$(basename "$PWD")"
-hub_column() { awk -v c="$(printf '%-11s' "$HUB_NAME")" -v n="$HUB_NAME" '{ print ($0 == "" ? n : c " " $0); fflush() }'; }
+# Ctrl-C reaches the whole process group: under --watch the column filter ignores it, so "watch: stopped" still gets out
+COLUMN_WATCH="${UPDATE_DATA_WATCH:-0}"; case " $* " in *' --watch '*) COLUMN_WATCH=1 ;; esac
+hub_column() { [ "$COLUMN_WATCH" != 1 ] || trap '' INT TERM; awk -v c="$(printf '%-11s' "$HUB_NAME")" -v n="$HUB_NAME" '{ print ($0 == "" ? n : c " " $0); fflush() }'; }
 
 # the whole body is one brace group: bash parses it completely before running anything, so
 # replacing this file mid-run (git pull) cannot make bash resume reading at a stale offset
@@ -106,7 +108,9 @@ fi
 if [ "$WATCH" = 1 ]; then
   INTERVAL="${INTERVAL:-0}"
   SELF="$PWD/scripts/update-data.sh"
-  trap 'echo; echo "watch: stopped"; exit 0' INT TERM
+  # the pause sleeps in the background, where Ctrl-C is ignored: the trap stops it, or it would keep the output open
+  SLEEP_PID=''
+  trap '[ -z "$SLEEP_PID" ] || kill "$SLEEP_PID" 2>/dev/null; echo; echo "watch: stopped"; exit 0' INT TERM
   n=0
   while :; do
     n=$((n + 1))
@@ -116,13 +120,13 @@ if [ "$WATCH" = 1 ]; then
       next=$(( $(date +%s) + INTERVAL * 60 ))
       at="$(date -r "$next" '+%H:%M:%S' 2>/dev/null || date -d "@$next" '+%H:%M:%S' 2>/dev/null)"
       echo "watch: run $n ended with exit $code; next run in $INTERVAL min at $at (Ctrl-C stops)"
-      sleep $((INTERVAL * 60)) & wait $!
+      sleep $((INTERVAL * 60)) & SLEEP_PID=$!; wait "$SLEEP_PID"; SLEEP_PID=''
     elif [ "$code" -eq 0 ]; then
       echo "watch: run $n ended with exit 0; next run starts now (Ctrl-C stops)"
     else
       # a pause, so a broken network or a rate limit does not spin a hot loop
       echo "watch: run $n ended with exit $code; next run in 30 s (Ctrl-C stops)"
-      sleep 30 & wait $!
+      sleep 30 & SLEEP_PID=$!; wait "$SLEEP_PID"; SLEEP_PID=''
     fi
   done
 fi
