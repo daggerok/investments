@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests of the flags of scripts/update-data.sh (plan update-data-flags, phase 7): -l N (limit, for tests), -p N (parallel),
-# --list, --no-push, -h and their environment variables UPDATE_DATA_LIMIT, UPDATE_DATA_PARALLEL, UPDATE_DATA_LIST and
+# --list, --no-push, --watch, --interval, -h and their environment variables UPDATE_DATA_LIMIT, UPDATE_DATA_PARALLEL, UPDATE_DATA_LIST and
 # UPDATE_DATA_NO_PUSH. Home: investments/scripts/update-data-flags.test.sh, started by investments.test.ts; the same
 # script is ETFs/scripts/update-data.sh (UPDATE_DATA_SH points at another copy).
 # Everything runs in a temp folder: made-up repos with a fake scripts/update-data.ts and local bare repos as remotes, so
@@ -17,7 +17,7 @@ command -v bun >/dev/null 2>&1 || { echo "bun is required"; exit 2; }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=Demo GIT_AUTHOR_EMAIL=demo@example.com GIT_COMMITTER_NAME=Demo GIT_COMMITTER_EMAIL=demo@example.com
 # the flags under test come only from the command lines below
-unset UPDATE_DATA_LIMIT UPDATE_DATA_PARALLEL UPDATE_DATA_LIST UPDATE_DATA_NO_PUSH UPDATE_DATA_RESERVED_FILE MAX_FETCHES
+unset UPDATE_DATA_LIMIT UPDATE_DATA_PARALLEL UPDATE_DATA_LIST UPDATE_DATA_NO_PUSH UPDATE_DATA_WATCH UPDATE_DATA_INTERVAL UPDATE_DATA_RESERVED_FILE MAX_FETCHES
 export SEC_UA="Demo demo@example.com"
 
 TMP="$(mktemp -d "${TEST_TMP:-${TMPDIR:-/tmp}}/update-data-flags.XXXXXX")" || exit 2
@@ -75,6 +75,8 @@ has "-h: -l is the limit, for tests, with its env var on the same line" "$out" '
 has "-h: -p with its env var on the same line" "$out" '^  -p N, --parallel N +.*\(env UPDATE_DATA_PARALLEL\)$'
 has "-h: --list only long, with its env var" "$out" '^  --list +.*\(env UPDATE_DATA_LIST=1\)$'
 has "-h: --no-push with its env var" "$out" '^  --no-push +.*\(env UPDATE_DATA_NO_PUSH=1\)$'
+has "-h: --watch with its env var" "$out" '^  --watch +.*\(env UPDATE_DATA_WATCH=1\)$'
+has "-h: --interval with its env var" "$out" '^  --interval=N +.*\(env UPDATE_DATA_INTERVAL=N\)$'
 hasnot "-h: no -j or --jobs" "$out" '(^| )(-j|--jobs)([ ,N=]|$)'
 is "--help is -h" "$(run --help)" "$out"
 
@@ -137,6 +139,47 @@ out="$(UPDATE_DATA_LIMIT=1 run -p 2 Shared Plain)"; code=$?
 is "UPDATE_DATA_LIMIT=1, parallel: exit 0" "$code" 0
 is "UPDATE_DATA_LIMIT=1, parallel: MAX_FETCHES=1 in both" "$(grep -c '(run) MAX_FETCHES=1$' "$CALLS")" 2
 is "UPDATE_DATA_LIMIT=1, parallel: clean trees" "$(for r in Shared Plain; do git -C "$INV/$r" status --short; done)" ""
+
+# --watch and --interval: wrong values exit 2
+out="$(run --list --watch=5)"; code=$?
+is "--watch=5: exit 2" "$code" 2
+has "--watch=5: names --interval" "$out" '^update-data.sh: --watch takes no value'
+out="$(run --list --interval=5)"; code=$?
+is "--interval without --watch: exit 2" "$code" 2
+for bad in --interval --interval= --interval=-1 --interval=x; do
+  out="$(run --list --watch "$bad")"; code=$?
+  is "$bad: exit 2" "$code" 2
+  has "$bad: needs a number" "$out" '^update-data.sh: --interval=N needs a whole number of minutes'
+done
+out="$(UPDATE_DATA_WATCH=x run --list)"; code=$?
+is "UPDATE_DATA_WATCH=x: exit 2" "$code" 2
+
+# the loop never ends by itself: a fake sleep records the pause and returns at once; the loop runs in its own process
+# group and is stopped as soon as its third run starts
+mkdir -p "$TMP/bin"
+printf '%s\n' '#!/bin/sh' 'echo "sleep $*" >> "$WATCH_SLEEPS"' > "$TMP/bin/sleep"; chmod +x "$TMP/bin/sleep"
+export WATCH_SLEEPS="$TMP/sleeps"
+watch_run() {
+  local pid i
+  : > "$WATCH_SLEEPS"; : > "$TMP/watch.log"
+  set -m
+  ( cd / && PATH="$TMP/bin:$PATH" exec bash "$INV/scripts/update-data.sh" "$@" > "$TMP/watch.log" 2>&1 < /dev/null ) &
+  pid=$!
+  set +m
+  for ((i = 0; i < 300; i++)); do ! grep -q 'watch: run 3 starts' "$TMP/watch.log" || break; sleep 0.1; done
+  kill -KILL -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  sed -E 's/^investments( |$)//' "$TMP/watch.log"
+}
+out="$(watch_run --list --watch)"
+has "watch: the next run starts now" "$out" '^watch: run 1 ended with exit 0; next run starts now \(Ctrl-C stops\)$'
+has "watch: a third run started" "$out" '^watch: run 3 starts at '
+is "watch: no pause after a success" "$(cat "$WATCH_SLEEPS")" ""
+out="$(watch_run --watch nosuchrepo)"
+has "watch, failed run: says 30 s" "$out" '^watch: run 1 ended with exit 2; next run in 30 s \(Ctrl-C stops\)$'
+is "watch, failed run: pauses 30 s" "$(head -1 "$WATCH_SLEEPS")" "sleep 30"
+out="$(watch_run --list --watch --interval=5)"
+has "watch --interval=5: names the time" "$out" '^watch: run 1 ended with exit 0; next run in 5 min at [0-9:]{8} \(Ctrl-C stops\)$'
+is "watch --interval=5: pauses 5 minutes" "$(head -1 "$WATCH_SLEEPS")" "sleep 300"
 
 echo "$N checks, $FAILS failed"
 [ "$FAILS" -eq 0 ]
