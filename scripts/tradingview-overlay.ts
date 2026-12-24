@@ -132,6 +132,16 @@ export function mergeByTicker(file: Feed, key: 'ranges' | 'candles', patches: Tv
   return stamp ? { ...file, generatedAt: later(file.generatedAt, updated || stamp), [key]: out } : file;
 }
 
+/** `meta.market` of Stocks: a key with fields of its own (returns, valuation) keeps the fields the patch does not carry. */
+function mergeMarket(market: Row, patch: Row): Row {
+  const out: Row = { ...market };
+  Object.keys(patch).forEach((key) => {
+    const old = out[key], value = patch[key];
+    out[key] = isObject(old) && isObject(value) ? { ...old, ...value } : value;
+  });
+  return out;
+}
+
 /** `{display, value, asOfDate}` or a plain text, whichever the brand publishes; a field it does not publish is not added. */
 function setValue(out: Row, key: string, display: unknown, value: unknown, day: string | null): void {
   const old = out[key];
@@ -153,6 +163,8 @@ export function mergeMeta(meta: Row, patch: TvPatch): Row {
     setValue(out, 'marketPrice', row.closePrice, row.closePriceValue, group.asOf);
     if (typeof out.closePrice === 'string' && row.closePrice !== undefined) out.closePrice = row.closePrice;
     if (typeof out.asOfDate === 'string' && row.asOfDate !== undefined) out.asOfDate = row.asOfDate;
+    if (typeof out.price === 'number' && typeof row.price === 'number') out.price = row.price;
+    if (group.market && isObject(out.market)) out.market = mergeMarket(out.market, group.market);
     if (group.metrics && isObject(out.metrics)) out.metrics = { ...out.metrics, ...group.metrics };
   });
   return out;

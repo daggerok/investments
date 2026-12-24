@@ -65,7 +65,7 @@ Options (a flag beats its environment variable, which beats the default):
                             repo wrote is discarded after its run (Stocks: its feed is not in git, it stays local)
                             Also -lN, --limit=N
                               ./scripts/update-data.sh -l 3 Stocks,AAM
-  --tradingview             local app only (env UPDATE_DATA_TRADINGVIEW=1): prices, NAV, AUM and dividends of the ETF brands from
+  --tradingview             local app only (env UPDATE_DATA_TRADINGVIEW=1): Stocks and ETF brand prices, NAV, AUM, dividends from
                             your TradingView session into investments/.tradingview/, shown by investments/scripts/serve.ts;
                             no updater, git or publish. TICKERS="SCHD SPY" limits it to these tickers
   -p N, --parallel N        update up to N repos at the same time (default 3), Stocks included (env UPDATE_DATA_PARALLEL)
