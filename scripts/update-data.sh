@@ -284,6 +284,10 @@ update_local_only() {
     bun ./scripts/update-data.ts --prune || echo "update-data.ts --prune failed: the delisted folders stay, publishing anyway"
   fi
   if [ "$PUSH" -eq 0 ]; then UPDATE_STATE="$feed updated locally, not published (--no-push)"; return 0; fi
+  # main may have moved during the run: publish the newest code, --publish refuses code older than the site
+  echo "Pulling main again before the publish..."
+  git pull --ff-only origin main || { fail "$feed updated locally, not published: git pull --ff-only before the publish failed"; return 1; }
+  bun install --frozen-lockfile || { fail "$feed updated locally, not published: bun install --frozen-lockfile failed"; return 1; }
   echo "Publishing (./scripts/update-data.ts --publish) ..."
   bun ./scripts/update-data.ts --publish || { fail "$feed updated locally, update-data.ts --publish failed"; return 1; }
   UPDATE_STATE="$feed updated and published, nothing committed"
