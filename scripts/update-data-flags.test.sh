@@ -168,7 +168,7 @@ watch_run() {
   set +m
   for ((i = 0; i < 300; i++)); do ! grep -q 'watch: run 3 starts' "$TMP/watch.log" || break; sleep 0.1; done
   kill -KILL -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-  cat "$TMP/watch.log"
+  sed -E 's/^investments( |$)//' "$TMP/watch.log"
 }
 out="$(watch_run --list --watch)"
 has "watch: the next run starts now" "$out" '^watch: run 1 ended with exit 0; next run starts now \(Ctrl-C stops\)$'
