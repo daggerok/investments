@@ -44,7 +44,7 @@ export function dataRepos(root: string): string[] {
 }
 
 /** Maps a request path to a file of the workspace root, a redirect, or null (404). */
-export function resolveRequest(root: string, pathname: string, search = ''): Resolved {
+export function resolveRequest(root: string, pathname: string, search = '', exists: (file: string) => boolean = isFile): Resolved {
   let path: string;
   try { path = decodeURIComponent(pathname); } catch { return null; }
   if (path.includes('\0') || path.includes('\\')) return null;
@@ -79,7 +79,7 @@ export function resolveRequest(root: string, pathname: string, search = ''): Res
   let file = join(base, ...rest);
   if (!resolve(file).startsWith(resolve(root))) return null;
   if (isDir(file)) file = join(file, 'index.html');
-  return isFile(file) ? { file } : null;
+  return exists(file) ? { file } : null;
 }
 
 /** parcel watch of the shell and of every cloned app, with the public URL the server mounts it at. */
@@ -117,6 +117,10 @@ if (import.meta.main) {
         if (overlay !== null) return new Response(overlay, { headers: { 'Cache-Control': 'no-cache', 'Content-Type': 'application/json' } });
         return new Response(Bun.file(found.file), { headers: { 'Cache-Control': 'no-cache' } });
       }
+      // new history days can need one page more than is published
+      const missing = /\/(holdings|history)\/\d+\.json$/.test(url.pathname) ? resolveRequest(root, url.pathname, url.search, () => true) : null;
+      const added = missing && 'file' in missing ? overlayFor(root, missing.file) : null;
+      if (added !== null) return new Response(added, { headers: { 'Cache-Control': 'no-cache', 'Content-Type': 'application/json' } });
       return new Response('Not found', { status: 404 });
     },
   });

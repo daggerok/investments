@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeByTicker, mergeIndex, mergeMeta, overlayFor, type TvPatch } from './tradingview-overlay';
+import { mergeByTicker, mergeIndex, mergeMeta, mergeSheetRows, overlayFor, sheetPatch, type Sheet, type TvPatch } from './tradingview-overlay';
 
 const row = (ticker: string) => ({ ticker, asOfDate: 'Dec 23 2026', nav: '$10.00', navValue: 10, closePrice: '$10.00', closePriceValue: 10, metrics: { range52wAsOf: '2026-12-23', week52High: 11 } });
 const index = () => ({ generatedAt: '2026-12-24T07:00:00Z', funds: [row('AAA'), row('BBB')] });
@@ -68,5 +68,63 @@ describe('tradingview overlay', () => {
     const files = ['package.json', 'scripts/build-apps.sh', '.github/workflows'].map((f) => join(root, f));
     expect(readFileSync(files[0], 'utf8')).not.toContain('tradingview');
     expect(readFileSync(files[1], 'utf8')).not.toContain('tradingview');
+  });
+});
+
+describe('tradingview overlay: holdings and history sheets', () => {
+  const HISTORY = ['Date', 'Close', 'Adj Close', 'Volume'];
+  const day = (date: string) => ({ Date: date, Close: '1', 'Adj Close': '1', Volume: '' });
+  const sheet = (rows: unknown[]): Sheet => ({ template: {}, headers: HISTORY, rows });
+  const history = { source: 'tradingview' as const, asOf: '2026-12-23', history: [day('2026-12-23'), day('2026-12-22')] };
+  const holdings = { source: 'tradingview' as const, asOf: '2026-12-23', holdings: { rows: [{ Ticker: 'A', Weight: '60' }, { Ticker: 'B', Weight: '40' }, { Ticker: 'C', Weight: '0' }] } };
+  const tv = (): TvPatch => ({ schemaVersion: 1, repo: 'Demo', ticker: 'AAA', updated: '2026-12-24T22:00:00Z', tvSymbol: 'AMEX:AAA', groups: { history, holdings } });
+  const dates = (rows: unknown[]) => rows.map((r) => (r as { Date: string }).Date);
+
+  test('descending history gets the new row first, ascending last; arrays stay arrays', () => {
+    expect(dates(mergeSheetRows(sheet([day('2026-12-21'), day('2026-12-20')]), 'history', history))).toEqual(['2026-12-23', '2026-12-22', '2026-12-21', '2026-12-20']);
+    expect(dates(mergeSheetRows(sheet([day('2026-12-20'), day('2026-12-21')]), 'history', history))).toEqual(['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23']);
+    const arrays = mergeSheetRows(sheet([['2026-12-20', '1', '1', '']]), 'history', history);
+    expect(arrays[1]).toEqual(['2026-12-22', '1', '1', '']);
+  });
+
+  test('only days after the published newest one and holdings not older than published stay', () => {
+    const meta = { holdings: { pages: ['holdings/001.json'], asOfDate: 'Dec 17 2026' } };
+    expect(sheetPatch(tv(), meta, '2026-12-22').groups.history!.history).toEqual([day('2026-12-23')]);
+    expect(sheetPatch(tv(), meta, '2026-12-23').groups.history).toBeUndefined();
+    expect(sheetPatch(tv(), meta, null).groups.holdings).toEqual(holdings);
+    expect(sheetPatch(tv(), { holdings: { pages: ['holdings/001.json'], asOfDate: '24-Dec-2026' } }, null).groups.holdings).toBeUndefined();
+  });
+
+  test('serves merged meta, pages in the published page size and the extra page', () => {
+    const root = mkdtempSync(join(tmpdir(), 'tv-sheets-'));
+    try {
+      const fund = join(root, 'Demo', 'api', 'demo', 'funds', 'AAA');
+      mkdirSync(join(fund, 'holdings'), { recursive: true });
+      mkdirSync(join(fund, 'history'), { recursive: true });
+      mkdirSync(join(root, '.tradingview', 'Demo'), { recursive: true });
+      const meta = {
+        asOfDate: 'Dec 23 2026',
+        holdings: { pages: ['holdings/001.json'], pageSize: 2, totalRows: 1, asOfDate: '2026-12-17' },
+        history: { pages: ['history/001.json'], pageSize: 2, totalRows: 2, asOf: '2026-12-21' },
+      };
+      writeFileSync(join(fund, 'meta.json'), JSON.stringify(meta));
+      writeFileSync(join(fund, 'holdings', '001.json'), JSON.stringify({ page: 1, totalRows: 1, headers: ['Ticker', 'Weight'], rows: [{ Ticker: 'OLD', Weight: '100' }] }));
+      writeFileSync(join(fund, 'history', '001.json'), JSON.stringify({ page: 1, totalRows: 2, headers: HISTORY, rows: [day('2026-12-21'), day('2026-12-20')] }));
+      writeFileSync(join(root, '.tradingview', 'Demo', 'AAA.json'), JSON.stringify(tv()));
+      const read = (...parts: string[]) => JSON.parse(overlayFor(root, join(fund, ...parts)) || 'null');
+      const served = read('meta.json');
+      expect(served.holdings).toEqual({ pages: ['holdings/001.json', 'holdings/002.json'], pageSize: 2, totalRows: 3, asOfDate: '2026-12-23', source: 'TradingView (local data)' });
+      expect(served.history.pages).toEqual(['history/001.json', 'history/002.json']);
+      expect(served.history.totalRows).toBe(4);
+      expect(read('history', '001.json').rows).toEqual([day('2026-12-23'), day('2026-12-22')]);
+      expect(read('history', '002.json')).toMatchObject({ page: 2, totalRows: 4, rows: [day('2026-12-21'), day('2026-12-20')] });
+      expect(read('holdings', '002.json').rows).toEqual([{ Ticker: 'C', Weight: '0' }]);
+      expect(read('holdings', '003.json')).toBeNull();
+      const index = join(root, 'Demo', 'api', 'demo', 'index.json');
+      writeFileSync(index, JSON.stringify({ generatedAt: '2026-12-22T00:00:00Z', funds: [{ ticker: 'AAA', holdings: 1, history: 2 }] }));
+      expect(JSON.parse(overlayFor(root, index)!).funds[0]).toEqual({ ticker: 'AAA', holdings: 3, history: 4 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
