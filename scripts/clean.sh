@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Remove the repos cloned in the investments folder (the parent of scripts/): ETFs hub, Stocks and the ETF brands.
-# A repo with uncommitted changes, unpushed commits, a detached-HEAD commit or stash entries is NEVER removed, and
+# A repo with uncommitted changes, unpushed commits, a detached-HEAD commit, a linked worktree or stash entries is NEVER removed, and
 # neither is a repo on which git itself errors: it is kept with its path, the reason and the git command that shows it.
 # Build, test and tooling junk (.idea, node_modules, dist, .parcel-cache, .venv, target, .temp, .selfcheck, ...) does not count;
 # local data and secrets (.env, google.json, api data that is not committed) do count, so such a repo is kept.
@@ -102,12 +102,14 @@ fi
 # among its untracked or ignored paths, at any depth; prints nothing when all of them are safe to remove.
 # Returns 1 when git itself errors somewhere (fail closed).
 check_tree() {
-  local dir="$1" status unpushed stash detached reasons changed nested line code path sub rc
+  local dir="$1" status unpushed stash detached worktrees reasons changed nested line code path sub rc
   if ! status="$(git -C "$dir" status --porcelain --untracked-files=normal --ignored=traditional 2>&1)"; then printf '%s\t%s\n' "$dir" "git status failed: $(printf '%s' "$status" | head -1)"; return 1; fi
   if ! unpushed="$(git -C "$dir" log --branches --not --remotes --oneline 2>&1)"; then printf '%s\t%s\n' "$dir" "git log failed"; return 1; fi
   if ! stash="$(git -C "$dir" stash list 2>&1)"; then printf '%s\t%s\n' "$dir" "git stash failed"; return 1; fi
   # a commit reachable only from HEAD (made on a detached HEAD) is lost with the folder
   if ! detached="$(git -C "$dir" rev-list -n1 HEAD --not --branches --remotes 2>&1)"; then printf '%s\t%s\n' "$dir" "git rev-list failed"; return 1; fi
+  # the git data of a linked worktree (.worktrees/<repo>/<task>) lies in this clone: without it the worktree is no checkout any more
+  if ! worktrees="$(git -C "$dir" worktree list --porcelain 2>&1)"; then printf '%s\t%s\n' "$dir" "git worktree list failed"; return 1; fi
   reasons=""
   changed=0
   nested=()
@@ -124,6 +126,7 @@ check_tree() {
   [ -n "$unpushed" ] && reasons="${reasons:+$reasons, }unpushed commits"
   [ -n "$detached" ] && reasons="${reasons:+$reasons, }detached HEAD commit"
   [ -n "$stash" ] && reasons="${reasons:+$reasons, }stash entries"
+  [ "$(printf '%s\n' "$worktrees" | grep -c '^worktree ')" -gt 1 ] && reasons="${reasons:+$reasons, }linked worktrees"
   [ -n "$reasons" ] && printf '%s\t%s\n' "$dir" "$reasons"
   # a submodule or gitlink is a nested repo too
   while IFS= read -r path; do [ -n "$path" ] && [ -d "$dir/$path/.git" ] && nested+=("$path"); done < <(git -C "$dir" ls-files -s 2>/dev/null | awk '$1 == "160000" { print $4 }')
@@ -142,6 +145,7 @@ explain() {
   case "$reasons" in *"unpushed commits"*)             echo "            git -C $path log --branches --not --remotes --oneline     (push, or delete the branch)";; esac
   case "$reasons" in *"detached HEAD commit"*)         echo "            git -C $path log -1 --oneline HEAD     (put it on a branch and push, or git checkout main)";; esac
   case "$reasons" in *"stash entries"*)                echo "            git -C $path stash list     (git stash pop and commit, or git stash drop)";; esac
+  case "$reasons" in *"linked worktrees"*)             echo "            git -C $path worktree list     (finish the work there, then git worktree remove <folder>; a folder that is gone: git worktree prune)";; esac
   case "$reasons" in *"failed"*)                       echo "            git -C $path status     (git itself errors here: inspect by hand)";; esac
 }
 

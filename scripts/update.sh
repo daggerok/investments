@@ -2,7 +2,8 @@
 # Update the repos cloned in the investments folder (the parent of scripts/): ETFs hub, Stocks and the ETF brands.
 # Fetch with prune and tags, switch to main (or master) whatever branch the repo is on (the current feature branch is left;
 # commit or stash first, a dirty tree that conflicts makes the checkout fail), and pull it fast-forward only.
-# A branch that origin rewrote with a data squash is followed by a reset when nothing local can be lost (follow_squashed).
+# A branch that origin rewrote with a data squash is followed by a reset when nothing local can be lost, local data commits are
+# rebased when origin only moved on (follow_squashed).
 # Output streams live with one job; with several jobs each repo's block is printed as soon as it finishes.
 # A failed repo gets a "Why" line and the commands to look at it, keep the local work or throw it away (explain_*),
 # under its own block and again in the summary at the end. The same code is in the workspace scripts/update.sh.
@@ -33,7 +34,7 @@ Options:
   -h, --help                show this help
 
 Per repo: git fetch -pat, switch to main (or master), git pull --ff-only. Nothing local is ever thrown away,
-except a clean clone that follows a data squash of origin (only chore(data): commits differ).
+except local chore(data): commits of a clean clone when origin was squashed or changed the same data files.
 
 When a repo fails, its block and the summary at the end say why and what to type, for example:
   FAILED: VanEck (exit 1)
@@ -42,7 +43,7 @@ When a repo fails, its block and the summary at the end say why and what to type
     Keep them:  git -C VanEck stash push -u -m update.sh && ./scripts/update.sh VanEck
     Throw away: git -C VanEck restore -- api && ./scripts/update.sh VanEck
 The other cases: uncommitted changes on a feature branch block the switch to main; local commits origin never
-had (diverged); untracked files that the new commits add; no network or no SSH key (fetch failed).
+had (diverged); untracked files that the new commits add; a tag moved on origin; no network or no SSH key.
 Exit code 1 when any repo failed, 2 on a wrong argument.
 
 Clone missing repos first with ./scripts/install.sh
@@ -108,29 +109,66 @@ fi
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 export OUT JOBS
 
-# origin/<branch> was rewritten (the data squash of scripts/data-commit.ts pushes main with --force-with-lease, plan
-# data-update-schedule 7.1), so the fast-forward pull failed. Follow it with a reset only when nothing local can be lost:
-# the clone is on <branch>, its tree is clean, and every commit only it has was on origin before (HEAD is contained in an
-# earlier tip of origin/<branch>, read from the remote-tracking reflog) or is a chore(data): commit. Else warn, leave it
+# the fast-forward pull failed because <branch> and origin/<branch> both have commits the other lacks. Nothing local may be
+# lost: the clone is on <branch>, its tree is clean, and every commit that was never on origin (known_tips) is a chore(data): one,
+# the same rule as neverPushed of scripts/data-commit.ts. Then two cases:
+#   origin was rewritten (the data squash of scripts/data-commit.ts pushes main with --force-with-lease, plan data-update-schedule
+#   7.1): HEAD holds commits that origin had before and has no more -> reset to origin
+#   origin only moved on: the local data commits (--no-push, a failed push) are rebased onto it; when origin changed the same
+#   files its data wins, the commits are named and stay in git reflog, the updater downloads the data again
+# The reset is --keep: it stops when an untracked file here is also in origin (FOLLOW_BLOCKED names it), --hard would overwrite it
+FOLLOW_BLOCKED=""
+# every tip origin/<branch> had in this clone; git clone writes no reflog entry, its tip is the "old" side of the first line
+known_tips() {
+  local ref="refs/remotes/origin/$1" log
+  log="$(git rev-parse --git-path "logs/$ref")"
+  { git reflog show -n 500 --format=%H "$ref" 2>/dev/null; [ ! -f "$log" ] || { head -c 40 "$log"; echo; }; } | grep -E '^[0-9a-f]{40}$' | grep -v '^0*$' | sort -u
+}
+follow_reset() {
+  local branch="$1" dropped="$2" out files
+  if out="$(git reset -q --keep "origin/$branch" 2>&1)"; then
+    [ -z "$dropped" ] || printf '%s\n' "$dropped" | head -n 5 | sed 's/^/  dropped, still in git reflog: /'
+    return 0
+  fi
+  files="$(LC_ALL=C comm -12 <(git ls-files --others --exclude-standard | LC_ALL=C sort) <(git ls-tree -r --name-only "origin/$branch" | LC_ALL=C sort))"
+  if [ -n "$files" ]; then
+    FOLLOW_BLOCKED="untracked working tree files:"$'\n'"$(printf '%s\n' "$files" | sed $'s/^/\t/')"
+    echo "Warning: origin/$branch has file(s) that lie here untracked, nothing was changed: $(printf '%s\n' "$files" | head -n 3 | paste -sd, - | sed 's/,/, /g')"
+  else
+    FOLLOW_BLOCKED="$out"
+    echo "Warning: cannot follow origin/$branch, nothing was changed: $(printf '%s\n' "$out" | head -n 1)"
+  fi
+  return 1
+}
 follow_squashed() {
-  local branch="$1" only old safe=""
+  local branch="$1" only safe base both own
+  FOLLOW_BLOCKED=""
   [ "$(git branch --show-current)" = "$branch" ] || { echo "Warning: not on $branch: left as it is"; return 1; }
   git fetch -q origin "$branch" || return 1
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "Warning: $branch diverged from origin/$branch and has uncommitted changes: left as it is"; return 1
   fi
-  for old in $(git rev-list -g -n 50 "refs/remotes/origin/$branch" 2>/dev/null); do
-    if git merge-base --is-ancestor HEAD "$old"; then safe="every local commit was on origin/$branch before"; break; fi
-  done
-  if [ -z "$safe" ]; then
-    only="$(git log --format=%s "origin/$branch..$branch")"
-    if [ -n "$only" ] && ! printf '%s\n' "$only" | grep -qv '^chore(data):'; then safe="only chore(data): commits differ"; fi
-  fi
-  if [ -z "$safe" ]; then
+  # shellcheck disable=SC2046  # a word list of commit ids
+  only="$(git log --ignore-missing --format='%h %s' HEAD --not "origin/$branch" $(known_tips "$branch"))" || return 1
+  if [ -n "$only" ] && printf '%s\n' "$only" | grep -qvE '^[0-9a-f]+ chore\(data\):'; then
     echo "Warning: $branch has commits origin/$branch never had: left as it is (rebase them onto origin/$branch by hand)"; return 1
   fi
-  echo "origin/$branch was rewritten by a data squash ($safe): following it with git reset --hard origin/$branch"
-  git reset -q --hard "origin/$branch"
+  own=0; [ -z "$only" ] || own=$(printf '%s\n' "$only" | grep -c .)
+  if [ "$own" -lt "$(git rev-list --count "origin/$branch..HEAD")" ]; then
+    safe="every local commit was on origin/$branch before"; [ "$own" -eq 0 ] || safe="only chore(data): commits differ"
+    echo "origin/$branch was rewritten by a data squash ($safe): following it with git reset --keep origin/$branch"
+    follow_reset "$branch" "$only"; return
+  fi
+  base="$(git merge-base HEAD "origin/$branch")" || { echo "Warning: $branch and origin/$branch have no common commit: left as it is"; return 1; }
+  both="$(LC_ALL=C comm -12 <(git diff --name-only --no-renames "$base" HEAD | LC_ALL=C sort) <(git diff --name-only --no-renames "$base" "origin/$branch" | LC_ALL=C sort) | grep -c .)"
+  if [ "$both" -eq 0 ]; then
+    echo "origin/$branch moved on: rebasing $own local data commit(s) onto it"
+    git rebase -q "origin/$branch" && return 0
+    git rebase --abort 2>/dev/null
+    echo "Warning: the rebase onto origin/$branch failed: left as it is"; return 1
+  fi
+  echo "origin/$branch moved on and changed $both file(s) of $own local data commit(s) too: taking the data of origin with git reset --keep origin/$branch"
+  follow_reset "$branch" "$only"
 }
 
 # --- explaining a failure: every failed repo gets a "Why" line and the commands to look at it and fix it. They are
@@ -209,6 +247,18 @@ explain_diverged() {
   fix "Drop them" "git -C $repo reset --hard origin/$target && ./scripts/update.sh $repo   (they stay in git -C $repo reflog for 90 days$([ "$dirty" -eq 0 ] || echo "; this also throws away the $dirty uncommitted change(s)"))"
 }
 
+# the fetch refused a tag that points at another commit on origin: neither the network nor the SSH key
+explain_moved_tags() {
+  local repo="$1" tags first
+  tags="$(printf '%s\n' "$2" | sed -nE 's/^ ! \[rejected\] +([^ ]+) +-> .*would clobber existing tag.*/\1/p')"
+  [ -n "$tags" ] || return 1
+  first="$(printf '%s\n' "$tags" | head -n 1)"
+  why "$(printf '%s\n' "$tags" | grep -c .) tag(s) were moved on origin and point at another commit here: $(first_of "$tags")"
+  fix "Look" "git -C $repo rev-parse $first; git -C $repo ls-remote --tags origin $first"
+  fix "Take it" "git -C $repo fetch -pat --force && ./scripts/update.sh $repo"
+  fix "Keep yours" "git -C $repo tag $first-local $first   (first, then the line above)"
+}
+
 run_repo() {
   repo="$1"
   echo "========================================"
@@ -220,6 +270,7 @@ run_repo() {
     echo "Fetching with prune and tags..."
     if ! out="$(git fetch -pat 2>&1)"; then
       show_git 6 "$out"
+      explain_moved_tags "$repo" "$out" && exit 1
       why "could not fetch from origin $(git remote get-url origin): no network, no SSH key loaded, or no access to the repo"
       fix "Look" "git -C $repo fetch -pat"
       fix "Check" "ssh -T git@github.com   (should answer with your GitHub name)"
@@ -264,6 +315,7 @@ run_repo() {
     if [ "$ahead" -eq 0 ]; then explain_blocked "$repo" "$target" "$behind" "$out"; exit 1; fi
     # diverged: origin may have rewritten the branch with a data squash
     follow_squashed "$target" && exit 0
+    if [ -n "$FOLLOW_BLOCKED" ]; then explain_blocked "$repo" "$target" "$behind" "$FOLLOW_BLOCKED"; exit 1; fi
     explain_diverged "$repo" "$target" "$ahead" "$behind"
     exit 1
   )
@@ -288,7 +340,7 @@ update_one() {
   echo "$code" > "$OUT/$key.code"
   return $code
 }
-export -f keyof why fix note show_git named_files first_of common_top explain_blocked explain_diverged follow_squashed run_repo update_one
+export -f keyof why fix note show_git named_files first_of common_top explain_blocked explain_diverged explain_moved_tags known_tips follow_reset follow_squashed run_repo update_one
 
 # 1h02m03s, 4m05s or 7s
 dur() { local t=$1; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t / 3600)) $((t % 3600 / 60)) $((t % 60));
