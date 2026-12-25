@@ -77,6 +77,11 @@ if want install; then
   out="$(cd / && INSTALL_PREFIX="$TMP/remotes/" bash "$INV/scripts/install.sh" Stocks 2>&1)"; code=$?
   is "install.sh with a repo name: exit 0" "$code" 0
   hasnot "install.sh with a repo name: the data repos are left alone" "$out" 'stocks-scores'
+  rm -rf "$INV/stocks-scores"
+  out="$(cd / && INSTALL_PREFIX="$TMP/remotes/" bash "$INV/scripts/install.sh" Stocks-Scores 2>&1)"; code=$?
+  is "install.sh with a data repo name: exit 0" "$code" 0
+  has "install.sh with a data repo name: it is cloned" "$out" '^cloned  stocks-scores$'
+  has "install.sh with a data repo name: nothing else" "$out" '^Done: 1 cloned, 0 skipped, 0 failed\.$'
   out="$(cd / && DATA_DEPS="$TMP/nope.ts" INSTALL_PREFIX="$TMP/remotes/" bash "$INV/scripts/install.sh" -p 4 2>&1)"; code=$?
   is "install.sh without the resolver: exit 0" "$code" 0
   is "install.sh without the resolver: one note line" "$(printf '%s\n' "$out" | grep -c '^note    ')" 1

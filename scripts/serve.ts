@@ -105,7 +105,6 @@ function startWatchers(root: string): void {
 
 if (import.meta.main) {
   const root = resolve(import.meta.dir, '..');
-  if (process.argv.includes('--watch')) startWatchers(root);
   const server = Bun.serve({
     port: Number(process.env.PORT || 1234),
     fetch(request) {
@@ -125,4 +124,6 @@ if (import.meta.main) {
     },
   });
   console.log(`Investments: ${server.url}`);
+  // after the server: a taken port ends the script before any watcher could be left running without it
+  if (process.argv.includes('--watch')) startWatchers(root);
 }

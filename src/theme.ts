@@ -7,3 +7,11 @@ export const firstThemeMode = (values: Array<string | null>): string => {
   for (const value of values) if (isThemeMode(value)) return String(value);
   return 'system';
 };
+/**
+ * the mode the shell opens with. The shell writes one mode under its own key and every app's key, so an app key that
+ * differs from the shell's was chosen in that app while the shell was closed; else the shell's own, else system
+ */
+export const startThemeMode = (shell: string | null, apps: Array<string | null>): string => {
+  const changed = apps.find((value) => isThemeMode(value) && value !== shell);
+  return changed ? String(changed) : firstThemeMode([shell, ...apps]);
+};

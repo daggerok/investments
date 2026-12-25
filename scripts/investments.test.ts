@@ -1,12 +1,12 @@
 /// <reference types="bun" />
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { dataRepos, resolveRequest } from './serve';
 import { frameUrl, parseRoute } from '../src/route';
-import { firstThemeMode, isDarkTheme, isThemeMode } from '../src/theme';
+import { firstThemeMode, isDarkTheme, isThemeMode, startThemeMode } from '../src/theme';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const html = read('../src/index.html');
@@ -41,7 +41,7 @@ describe('scripts', () => {
 
   test('data repos: install.sh, update.sh and clean.sh against local bare repos', () => {
     const run = spawnSync('bash', [join(__dirname, 'data-repos.test.sh')], { encoding: 'utf8' });
-    expect(run.stdout + run.stderr).toContain('29 checks, 0 failed');
+    expect(run.stdout + run.stderr).toContain('32 checks, 0 failed');
     expect(run.status).toBe(0);
   }, 300000);
 
@@ -125,6 +125,62 @@ describe('serve.ts resolveRequest', () => {
   });
 });
 
+describe('serve.ts --watch', () => {
+  test('a taken port ends the script with no watcher started', () => {
+    const root = mkdtempSync(join(tmpdir(), 'investments-watch-'));
+    const busy = Bun.serve({ port: 0, fetch: () => new Response('busy') });
+    try {
+      for (const dir of ['scripts', 'bin', 'node_modules']) mkdirSync(join(root, dir));
+      for (const name of ['serve.ts', 'tradingview-overlay.ts']) writeFileSync(join(root, 'scripts', name), read(`./${name}`));
+      writeFileSync(join(root, 'bin/bunx'), `#!/bin/sh\ntouch "${join(root, 'watcher-started')}"\n`, { mode: 0o755 });
+      const run = spawnSync(process.execPath, [join(root, 'scripts/serve.ts'), '--watch'], {
+        encoding: 'utf8',
+        env: { ...process.env, PORT: String(busy.port), PATH: `${join(root, 'bin')}:${process.env.PATH}` },
+      });
+      expect(run.status).not.toBe(0);
+      expect(existsSync(join(root, 'watcher-started'))).toBe(false);
+    } finally {
+      busy.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60000);
+});
+
+describe('shell start (src/main.ts in a stub page)', () => {
+  let code = '';
+  beforeAll(async () => {
+    const built = await Bun.build({ entrypoints: [join(__dirname, '../src/main.ts')], target: 'browser' });
+    code = await built.outputs[0].text();
+  });
+
+  const open = (saved: Record<string, string>, hash = '') => {
+    const store = new Map(Object.entries(saved));
+    const node = () => ({ hidden: false, tabIndex: 0, textContent: '', href: '', setAttribute() {}, getAttribute: () => null, addEventListener() {} });
+    const location = { hash, search: '', hostname: 'localhost', href: 'http://localhost:1234/' };
+    const replaced: string[] = [];
+    const page = {
+      window: { addEventListener() {}, matchMedia: () => null },
+      document: { title: '', getElementById: node, documentElement: { classList: { toggle() {} }, dataset: {}, style: {} } },
+      localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } },
+      history: { state: null, replaceState: (_state: unknown, _title: string, url: string) => { replaced.push(url); location.hash = url; } },
+      location,
+    };
+    new Function(...Object.keys(page), code)(...Object.values(page));
+    return { store, replaced };
+  };
+
+  test('a theme chosen in an app while the shell was closed wins, and reaches every key', () => {
+    const { store } = open({ 'investments-theme': 'light', 'etf-hub-theme': 'light', 'stocks-theme': 'dark' });
+    expect(['investments-theme', 'etf-hub-theme', 'stocks-theme'].map((key) => store.get(key))).toEqual(['dark', 'dark', 'dark']);
+  });
+
+  test('the address names the first tab, so Back can return to it; an address with a tab stays', () => {
+    expect(open({}).replaced).toEqual(['#etfs']);
+    expect(open({ 'investments-tab': 'stocks' }).replaced).toEqual(['#stocks']);
+    expect(open({}, '#stocks/ticker=AAPL').replaced).toEqual([]);
+  });
+});
+
 describe('route', () => {
   test('the tab and the address handed to the app', () => {
     expect(parseRoute('#stocks/ticker=AAPL')).toEqual({ id: 'stocks', sub: 'ticker=AAPL' });
@@ -141,6 +197,21 @@ describe('theme', () => {
     expect(firstThemeMode([null, null, null])).toBe('system');
     expect(firstThemeMode(['system', 'dark'])).toBe('system');
     expect(['light', 'dark', 'system', 'auto', 'true', null].map(isThemeMode)).toEqual([true, true, true, false, false, false]);
+  });
+
+  test('the start mode: an app key that differs from the shell was chosen in that app; the boot script agrees', () => {
+    expect(startThemeMode('light', ['light', 'dark'])).toBe('dark');
+    expect(startThemeMode('light', ['system', null])).toBe('system');
+    expect(startThemeMode('dark', ['dark', 'junk'])).toBe('dark');
+    expect(startThemeMode(null, [null, 'light'])).toBe('light');
+    const boot = html.match(/<script id="theme-boot">([\s\S]*?)<\/script>/)?.[1] ?? '';
+    const values = [null, 'junk', 'light', 'dark', 'system'];
+    for (const shell of values) for (const etfs of values) for (const stocks of values) {
+      const store: Record<string, string | null> = { 'investments-theme': shell, 'etf-hub-theme': etfs, 'stocks-theme': stocks };
+      const root = { classList: { toggle() {} }, dataset: { themeMode: '' }, style: {} };
+      new Function('localStorage', 'window', 'document', boot)({ getItem: (key: string) => store[key] }, {}, { documentElement: root });
+      expect(root.dataset.themeMode).toBe(startThemeMode(shell, [etfs, stocks]));
+    }
   });
 
   test('the look in use: a fixed mode wins, system follows the OS', () => {
