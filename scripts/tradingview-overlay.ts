@@ -277,6 +277,8 @@ function mergeManifest(manifest: unknown, name: SheetName, group: GroupPatch): u
   for (let n = 1; n <= Math.max(1, Math.ceil(total / pageSize)); n += 1) pages.push(first.replace(/\d+\.json$/, `${`00${n}`.slice(-3)}.json`));
   const out: Row = { ...manifest, pages, totalRows: total, source: 'TradingView' };
   if ('pageCount' in out) out.pageCount = pages.length;
+  // notes on how the issuer's values were made do not hold for TradingView's rows
+  if (name === 'holdings') ['marketValueBasis', 'sourceKind', 'weightNote'].forEach((key) => { delete out[key]; });
   if (name === 'holdings' && 'publishedTotalHoldings' in out) out.publishedTotalHoldings = total;
   ['asOf', 'asOfDate'].forEach((key) => { if (typeof out[key] === 'string') out[key] = dayLike(group.asOf, out[key]); });
   return out;

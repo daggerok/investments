@@ -104,7 +104,7 @@ describe('tradingview overlay: holdings and history sheets', () => {
       mkdirSync(join(root, '.tradingview', 'Demo'), { recursive: true });
       const meta = {
         asOfDate: 'Dec 23 2026',
-        holdings: { pages: ['holdings/001.json'], pageSize: 2, totalRows: 1, asOfDate: '2026-12-17' },
+        holdings: { pages: ['holdings/001.json'], pageSize: 2, totalRows: 1, asOfDate: '2026-12-17', marketValueBasis: 'issuer weights x net assets', sourceKind: 'issuer CSV', weightNote: 'the fund page column' },
         history: { pages: ['history/001.json'], pageSize: 2, totalRows: 2, asOf: '2026-12-21' },
       };
       writeFileSync(join(fund, 'meta.json'), JSON.stringify(meta));
