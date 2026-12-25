@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { frameUrl, parseRoute } from './route';
-import { firstThemeMode, isDarkTheme, isThemeMode } from './theme';
+import { isDarkTheme, isThemeMode, startThemeMode } from './theme';
 
 /**
  * @file Investments shell
@@ -81,7 +81,7 @@ function systemQuery(): MediaQueryList | null {
   try { return window.matchMedia('(prefers-color-scheme: dark)'); } catch { return null; }
 }
 const darkQuery = systemQuery();
-let shellMode = firstThemeMode([lsGet(THEME_KEY), ...APPS.map(app => lsGet(app.themeKey))]);
+let shellMode = startThemeMode(lsGet(THEME_KEY), APPS.map(app => lsGet(app.themeKey)));
 
 function applyShellTheme(): void {
   const dark = isDarkTheme(shellMode, darkQuery ? darkQuery.matches : false);
@@ -162,3 +162,5 @@ window.addEventListener('hashchange', () => {
 
 const saved = lsGet(TAB_KEY);
 activate(fromHash() || (isAppId(saved) ? saved : 'etfs'), parseRoute(location.hash).sub);
+// the address names the shown tab from the start, so Back after the first tab click has something to return to
+if (!fromHash()) history.replaceState(history.state, '', `#${activeId}`);

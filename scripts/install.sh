@@ -21,7 +21,7 @@ Usage: ./scripts/install.sh [options] [repo ...]
 
   (no arguments)            clone all ${#REPOS[@]} repos
                             and the data repos that package.json lists in dataDeps.reads (pattern data-repo)
-  repo ...                  clone only these repos, separated by spaces and/or commas:
+  repo ...                  clone only these repos (data repos too), separated by spaces and/or commas:
                               ./scripts/install.sh VanEck Tema
                               ./scripts/install.sh VanEck,Tema
                               ./scripts/install.sh VanEck,Tema SPDR     (names are case-insensitive)
@@ -75,14 +75,19 @@ is_number "$JOBS" || die "--parallel expects a positive number, got '$JOBS'"
 
 # map the requested names (case-insensitive) to the canonical repo names
 if [ ${#SELECTED[@]} -gt 0 ]; then
+  # a data repo of package.json "dataDeps".reads may be named too (update.sh and update-data.sh advise it); read
+  # without bun, which may not be installed yet
+  DATA_NAMES="$(tr -d '\n' < package.json 2>/dev/null | sed -n 's/.*"reads"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')"
+  KNOWN=("${REPOS[@]}")
+  for name in $DATA_NAMES; do KNOWN+=("$name"); done
   LIST=()
   for want in "${SELECTED[@]}"; do
     lower="$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')"
     match=""
-    for repo in "${REPOS[@]}"; do
+    for repo in "${KNOWN[@]}"; do
       [ "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" = "$lower" ] && match="$repo" && break
     done
-    [ -n "$match" ] || die "unknown repo: $want (available: ${REPOS[*]})"
+    [ -n "$match" ] || die "unknown repo: $want (available: ${KNOWN[*]})"
     case " ${LIST[*]-} " in *" $match "*) continue ;; esac # a repo listed twice is cloned once (parallel clones of one folder would race)
     LIST+=("$match")
   done
