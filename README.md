@@ -10,14 +10,14 @@ ETFs and Stocks in one app, one tab per tool, live at https://daggerok.github.io
   - [Getting started](#getting-started)
   - [Updating the data](#updating-the-data)
     - [Values from TradingView](#tradingview)
-  - [License](#license)
+  - [Disclaimer](#disclaimer)
 - [Оглавление](#russian)
   - [Как пользоваться](#kak-polzovatsya)
   - [Возможности](#vozmozhnosti)
   - [Запуск для разработки](#zapusk)
   - [Обновление данных](#obnovlenie-dannyh)
     - [Значения из TradingView](#tradingview-ru)
-  - [Лицензия](#licenziya)
+  - [Отказ от ответственности](#otkaz)
 
 ---
 
@@ -130,10 +130,8 @@ TICKERS="SCHD AAPL" ./scripts/update-data.sh --tradingview --publish # publish t
 
 [back to contents](#toc)
 
-<a id="license"></a>
-## License
-
-MIT, see [LICENSE](LICENSE)
+<a id="disclaimer"></a>
+## Disclaimer
 
 Independent, unofficial tool, not affiliated with any ETF issuer or listed company. It combines the public feeds of the daggerok repositories, built from issuers' public pages, SEC EDGAR filings and Yahoo Finance, for some tickers also from TradingView. Nothing here is investment advice
 
@@ -252,10 +250,8 @@ TICKERS="SCHD AAPL" ./scripts/update-data.sh --tradingview --publish # опуб�
 
 [к оглавлению](#toc)
 
-<a id="licenziya"></a>
-## Лицензия
-
-MIT, см. [LICENSE](LICENSE)
+<a id="otkaz"></a>
+## Отказ от ответственности
 
 Независимый неофициальный инструмент, не связан ни с одним эмитентом ETF или компанией из списка. Он объединяет публичные данные репозиториев daggerok, собранные с открытых страниц эмитентов, из отчетов SEC EDGAR и Yahoo Finance, для некоторых тикеров еще и из TradingView. Ничто здесь не является инвестиционной рекомендацией
 
