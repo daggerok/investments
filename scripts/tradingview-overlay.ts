@@ -593,11 +593,14 @@ export function applyPatches(apiDir: string, patches: TvPatch[], updated: string
   return result;
 }
 
-/** `changed SCHD (price, nav), SCHX (price); unchanged 32` */
-export function appliedLine(done: Applied): string {
+/** The line of a whole round over Stocks named 5897 tickers and filled the summary with 447 KB (2026-12-26). */
+const NAMED = 10;
+
+/** `SCHD (price, nav), SCHX (price); unchanged 32`, after the first `limit` tickers `and N more` */
+export function appliedLine(done: Applied, limit = NAMED): string {
   const names = Object.keys(done.changed).map((t) => `${t} (${done.changed[t].join(', ')})`);
   const unchanged = done.tickers.length - names.length;
-  return `${names.length ? names.join(', ') : 'no data change'}; unchanged ${unchanged}`;
+  return `${names.length ? names.slice(0, limit).join(', ') : 'no data change'}${names.length > limit ? ` and ${names.length - limit} more` : ''}; unchanged ${unchanged}`;
 }
 
 if (require.main === module) {
@@ -615,6 +618,8 @@ if (require.main === module) {
     if (command === 'round') console.log(round.patches.length);
     else {
       const done = applyPatches(join(root, repo, feed), round.patches, round.updated);
+      // stdout is the short line for the summary, stderr goes to the log of the repo
+      if (Object.keys(done.changed).length > NAMED) console.error(appliedLine(done, Infinity));
       console.log(`${done.files} ${done.stamped ? 1 : 0} ${appliedLine(done)}`);
     }
   } catch (error) {
