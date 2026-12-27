@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyPatches, mergeByTicker, mergeIndex, mergeMeta, mergeSheetRows, overlayFor, sheetPatch, type Sheet, type TvPatch } from './tradingview-overlay';
+import { appliedLine, applyPatches, mergeByTicker, mergeIndex, mergeMeta, mergeSheetRows, overlayFor, sheetPatch, type Sheet, type TvPatch } from './tradingview-overlay';
 
 const row = (ticker: string) => ({ ticker, asOfDate: 'Dec 23 2026', nav: '$10.00', navValue: 10, closePrice: '$10.00', closePriceValue: 10, metrics: { range52wAsOf: '2026-12-23', week52High: 11 } });
 const index = () => ({ generatedAt: '2026-12-24T07:00:00Z', funds: [row('AAA'), row('BBB')] });
@@ -14,6 +14,13 @@ const patch = (asOf: string): TvPatch => ({
 });
 
 describe('tradingview overlay', () => {
+  test('the line of a round names ten tickers and counts the rest', () => {
+    const tickers = Array.from({ length: 12 }, (_, i) => `T${i}`);
+    const done = { tickers: tickers.concat('U'), files: 1, stamped: true, changed: Object.fromEntries(tickers.map((t) => [t, ['price' as const]])) };
+    expect(appliedLine(done)).toMatch(/^T0 \(price\), .*T9 \(price\) and 2 more; unchanged 1$/);
+    expect(appliedLine(done, Infinity)).toContain('T11 (price); unchanged 1');
+  });
+
   test('a patch of one fund leaves the other row as it was; the same day wins', () => {
     const out = mergeIndex(index(), [patch('2026-12-23')], '2026-12-24T22:00:00Z') as ReturnType<typeof index>;
     expect(out.funds[1]).toEqual(row('BBB'));
